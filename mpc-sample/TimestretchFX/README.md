@@ -17,15 +17,17 @@ Install steps: [INSTALL.txt](../INSTALL.txt) (also in the zip).
 | Knob | Normal | With SHIFT |
 |---|---|---|
 | K1 | **Stretch** 100–800 % | **Pitch** ±12 semitones |
-| K2 | **Cycle** 20–2000 samples (short = metallic, long = choppy). Cycle Freq is linked, as in the original | **Capture** 1/16, 1/8, 1/4, 1/2, 1 bar, 2 bars |
+| K2 | **Cycle** 20–2000 samples (short = metallic, long = choppy). Cycle Freq is linked, as in the original | **Capture** HIT (default), PHRASE, or 1/16 to 2 bars |
 | K3 | **Mix** 0–100 % | **Freeze** Off / On |
 
-A capture starts when sound arrives after silence and is stretched straight away. Every Capture length a new one takes over, so it stays with the beat. When the sound stops, the last capture plays on to its stretched end. **Freeze** holds the current capture and loops it.
+**HIT**: play a snare and the whole stretched snare comes out, however long it takes. The next hit starts over, even while the last still rings. **PHRASE** is the same, but only silence ends it: for vocals and whole fills. Both record up to 9 s.
+
+With a length, a capture starts when sound arrives after silence and is stretched straight away. Every Capture length a new one takes over, so it stays with the beat. When the sound stops, the last capture plays on to its stretched end. **Freeze** holds the current capture and loops it.
 
 ## What a live effect can't do
 
 - **Speed up** (below 100 %): it would need audio that hasn't arrived.
-- **Stretch everything that goes in**: at 200 %, half of each capture is heard before the next one takes over. Use a longer Capture, Freeze, or stop the source and let it play out.
+- **Stretch everything that goes in**: at 200 %, a sound that never stops can only be heard in part, before the next capture takes over. Use HIT or PHRASE on separate sounds, a longer Capture, Freeze, or stop the source and let it play out.
 - **Know when a pad is hit**: effects get no MIDI on the MPC, so it listens for sound after 60 ms of quiet.
 - **Pitch up with no delay**: repitching up reads ahead, so the start waits (36 ms at +12 with Cycle 800). At 0 and below there is no real delay.
 
@@ -37,6 +39,7 @@ Save your project first.
 - [ ] **Sound**: a break at 200 %, Cycle 800. Then Cycle down to 250 for the metallic ring. Same character as the Mac plug-in?
 - [ ] **CPU**: Stretch 800, Pitch +12, Cycle 20 with a full pattern playing. No crackles or dropouts.
 - [ ] **Tail**: one-shot vocal at 400 %. Hit and let go: does the stretch play to its end, or get cut?
+- [ ] **HIT**: one snare at 300 %, Mix 100: the whole stretched snare plays. Then resample it to a new pad.
 - [ ] **Timing**: Capture 1/4 on a loop at your project tempo: every beat restarts on time.
 - [ ] **Freeze**: on while a break plays: it loops. Stop the pad: it keeps looping. Off: it stops.
 - [ ] **Resample / Flatten**: print a stretched hit. Is the whole stretch in the new sample? Try Flatten's Tail field, and Freeze while resampling.

@@ -46,7 +46,7 @@ struct Fx {
   void stretch(float pct) { set(Stretch, logf(pct / 100.f) / logf(8.f)); }
   void cycle(float n) { set(Cycle, logf(n / 20.f) / logf(100.f)); }
   void pitch(int st) { set(Pitch, (st + 12) / 24.f); }
-  void capture(int i) { set(Capture, i / 5.f); }
+  void capture(int i) { set(Capture, i / 7.f); }
   std::string text(int p) { char b[64] = {}; e->dispatcher(e, effGetParamDisplay, p, 0, b, 0); return b; }
 };
 
@@ -154,10 +154,42 @@ int main(int argc, char **argv) {
     CHECK(peak(o, 0, 0.19f) == 0.f, "sound before the input");
   }
 
+  // 1b) HIT: play a snare, get the whole stretched snare, then silence.
+  {
+    const float hz2 = 6.2831853f;
+    auto snare = [&](Buf &b, float at, float amp) {
+      for (int n = 0; n < (int)(.35f * SR); ++n) {
+        const float t = n / SR, v = amp * (.6f * rnd() + .4f * sinf(hz2 * 190.f * t)) * expf(-t * 18.f);
+        const size_t i = ((size_t)(at * SR) + n) * 2; if (i + 1 < b.size()) { b[i] += v; b[i + 1] += v; }
+      }
+    };
+    auto endOf = [](const Buf &o, float from, float to) { size_t k = 0; for (size_t i = (size_t)(from * SR); i < o.size() / 2 && i < to * SR; ++i) if (fabsf(o[2 * i]) > .002f) k = i; return k / SR; };
+    printf("\n1b) HIT: one 0.3 s snare\n");
+    Buf one = silence(10.f); snare(one, .5f, .8f);
+    const float dry = endOf(one, 0, 10) - .5f;
+    for (float st : {200.f, 400.f, 800.f}) {
+      Fx fx; fx.stretch(st); fx.resume();
+      const float len = endOf(run(fx, one, 128), 0, 10) - .5f;
+      printf("   %3.0f%%: a %.2f s snare comes out %.2f s long\n", st, dry, len);
+      CHECK(fabsf(len - dry * st / 100) < .06f * st / 100 + .03f, "HIT %.0f%%: %.2f s", st, len);
+    }
+    // Four snares close together, still ringing into each other: each restarts.
+    Buf four = silence(4.f); for (int i = 0; i < 4; ++i) snare(four, .5f + i * .172f, .8f);
+    Fx fx; fx.stretch(400.f); fx.resume(); const Buf o = run(fx, four, 128);
+    for (int i = 0; i < 4; ++i) { const float t = .5f + i * .172f, a = rmsDb(o, t + .002f, t + .03f); CHECK(a > -20.f, "snare %d doesn't start on time (%.1f dB)", i + 1, a); }
+    const float end = endOf(o, 0, 4) - (.5f + 3 * .172f); CHECK(fabsf(end - dry * 4) < .3f, "last snare %.2f s", end);
+    // One snare must stay one capture (its own noise mustn't restart it), at any level.
+    for (int seed = 1; seed <= 20; ++seed) for (float amp : {.1f, .9f}) {
+      g_rng = seed * 7331; Buf b = silence(5.f); snare(b, .5f, amp);
+      Fx f; f.stretch(400.f); f.resume(); Fx p; p.stretch(400.f); p.capture(7); p.resume();
+      CHECK(run(f, b, 128) == run(p, b, 128), "a single snare restarted itself (seed %d, level %.1f)", seed, amp);
+    }
+  }
+
   // 2) Extremes: every corner, loud input, odd block sizes. Bounded, finite.
   float worst = 0;
   for (float st : {100.f, 800.f}) for (float cy : {20.f, 2000.f}) for (int pi : {-12, 0, 12})
-    for (int ca : {0, 5}) for (int fr : {0, 1}) for (int block : {32, 37, 512}) {
+    for (int ca : {0, 5, 6, 7}) for (int fr : {0, 1}) for (int block : {32, 37, 512}) {
       Fx fx; fx.stretch(st); fx.cycle(cy); fx.pitch(pi); fx.capture(ca); fx.set(Freeze, fr); fx.resume();
       Buf in = noise(3.f, 1.5f); append(in, silence(1.f)); append(in, noise(0.3f, 1.f)); append(in, silence(2.f));
       Buf o = run(fx, in, block);
@@ -165,7 +197,7 @@ int main(int argc, char **argv) {
       const float p = peak(o); worst = std::max(worst, p);
       CHECK(p <= 1.001f, "peak %.2f", p);
     }
-  for (double bpm : {0.0, 20.5, 40.0, 60.0, 300.0, 399.0, 5000.0}) for (int ca = 0; ca < 6; ++ca) {
+  for (double bpm : {0.0, 20.5, 40.0, 60.0, 300.0, 399.0, 5000.0}) for (int ca = 0; ca < 8; ++ca) {
     g_time.tempo = bpm;
     Fx fx; fx.capture(ca); fx.stretch(800.f); fx.pitch(12); fx.cycle(2000.f); fx.resume();
     Buf o = run(fx, noise(4.f, 1.f), 128);
@@ -203,7 +235,7 @@ int main(int argc, char **argv) {
       {"Pitch stepped", test(none, [&](Fx &f, float t) { f.pitch((int)(24 * tri(t)) - 12); })},
       {"Mix swept", test(none, [&](Fx &f, float t) { f.set(Mix, tri(t)); })},
       {"Freeze on and off", test(none, [&](Fx &f, float t) { f.set(Freeze, fmodf(t, 1.f) < .5f ? 1.f : 0.f); })},
-      {"Capture changed", test(none, [&](Fx &f, float t) { f.capture((int)(t * 3) % 6); })},
+      {"Capture changed", test(none, [&](Fx &f, float t) { f.capture((int)(t * 3) % 8); })},
   };
   for (auto &r : rows) { printf("   %-32s %6.1f\n", r.n, r.v); CHECK(r.v < -50.f, "%s: %.1f dB", r.n, r.v); }
 
@@ -259,7 +291,7 @@ int main(int argc, char **argv) {
     append(in, silence(3.f));
     struct { const char *n; float st, cy; int pi, ca; } d[] = {
         {"200pct_1bar", 200, 800, 0, 4}, {"200pct_quarter", 200, 800, 0, 2}, {"400pct_metallic", 400, 250, 0, 4},
-        {"150pct_down5", 150, 1000, -5, 4}, {"800pct_long", 800, 1500, 0, 3}};
+        {"150pct_down5", 150, 1000, -5, 4}, {"800pct_long", 800, 1500, 0, 3}, {"300pct_each_hit", 300, 800, 0, 6}};
     for (auto &x : d) { Fx fx; fx.stretch(x.st); fx.cycle(x.cy); fx.pitch(x.pi); fx.capture(x.ca); fx.resume();
       writeWav(outDir + "/" + x.n + ".wav", run(fx, in, 128)); }
   }

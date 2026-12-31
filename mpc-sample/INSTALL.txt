@@ -23,6 +23,10 @@ KNOBS
   K1 Stretch     K2 Cycle (length)     K3 Mix
   SHIFT:  K1 Pitch     K2 Capture (length)     K3 Freeze
 
+AKAIZE ONE HIT
+  Mix 100%, Capture HIT (the default). Hit the snare once: it is recorded and
+  the whole stretched snare plays. Capture PHRASE does the same for vocals.
+
 PRINTING IT TO A PAD
   Use Resample, or Flatten with its Tail field turned up so the stretched end
   is kept. With Freeze on, the stretch loops for as long as you record.
