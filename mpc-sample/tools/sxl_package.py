@@ -135,7 +135,7 @@ def main():
         sys.exit("SXL needs a vst2 instrument with a four-letter uid")
 
     defs = [{"key": "bigKnob", "value": knob_component()}]
-    if "LFO" in pages:  # its longest texts ("SYNC TRG") need a smaller size to fit
+    if "LFO 1" in pages:  # its longest texts ("SYNC TRG") need a smaller size to fit
         defs.append({"key": "bigKnobLfo", "value": knob_component(72)})
     tabs, plain, sample, files = [], [], [], {}
     fonts = Path(a.sdk) / "tools/fonts"
@@ -146,7 +146,7 @@ def main():
         kids = [part("Background", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": bg}, f"0 0 {W} {H}")]
         for i in range(3):
             p = params[n * 3 + i]
-            kids.append(part(p["name"], "bigKnobLfo" if title == "LFO" else "bigKnob", {"version": 1, "handleName": "Data"}, f"{COL_X[i]} 116 {COL_W} 508",
+            kids.append(part(p["name"], "bigKnobLfo" if title in ("LFO 1", "LFO 2") else "bigKnob", {"version": 1, "handleName": "Data"}, f"{COL_X[i]} 116 {COL_W} 508",
                              remap=[{"key": "Data", "value": f"Parameter {n * 3 + i}"}], hw="Yes", invalid="Hide"))
         defs.append({"key": key, "value": component(kids, "ff" + BG.lstrip("#"))})
         tabs.append({"version": 3, "tabName": title, "fnKeyIndex": n, "fnKeySubIndex": 0, "qlinkBoundsData": ["0 0 0 0"],

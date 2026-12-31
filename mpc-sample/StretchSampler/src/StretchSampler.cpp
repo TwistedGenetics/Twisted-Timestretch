@@ -1,8 +1,8 @@
 // Stretch Sampler for the Akai MPC Sample (MPC SXL): Choppage's live Akai
 // stretch (Source/Engine/AkaiGrains.h) as an instrument. It plays WAVs from anywhere on the card (browser.h)
 // and stretches the whole sample as it plays, so Stretch, Cycle and Pitch can be
-// turned while a note sounds. A filter, an LFO and a decay envelope can move over it;
-// left alone they are skipped and the sound is exactly the bare stretch.
+// turned while a note sounds. A filter with an LFO and a decay envelope, and a
+// second LFO for Stretch, Cycle and Pitch: left alone they are skipped and the sound is exactly the bare stretch.
 //
 // Parameters are in screen order, three to a page (K1 K2 K3). Ids, order and
 // the uid are permanent once projects use them: append new ones at the end.
@@ -28,7 +28,10 @@ enum Params {
   // v0.6.0
   kFilter, kCutoff, kReso,      // FILTER
   kL1Shape, kL1Rate, kL1Run,    // LFO
-  kLfoCut, kEnvCut, kEDecay,    // MOVE
+  kLfoCut, kEnvCut, kEDecay,    // LFO 1 AMT
+  // v0.7.0
+  kL2Shape, kL2Rate, kL2Run,    // LFO 2
+  kL2Str, kL2Cyc, kL2Pit,       // LFO 2 AMT
   kNumParams
 };
 enum { kOneShot, kGate, kLoop };
@@ -52,7 +55,7 @@ class StretchSampler : public Plugin {
     i.name = "Stretch Sampler";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 's', 's');
-    i.version = 600;
+    i.version = 700;
     i.isInstrument = true;
     i.numInputs = 0;
     i.numOutputs = 2;
@@ -91,9 +94,16 @@ class StretchSampler : public Plugin {
     addParam(choiceParam("l1shape", "Shape", {"SINE", "TRI", "SAW UP", "SAW DN", "SQUARE", "S+H", "RANDOM", "PLUCK"}, 0));
     addParam(floatParam("l1rate", "Rate", 0, 1, sxl::rateFor("1/4"), "", 3));
     addParam(choiceParam("l1run", "Run", {"FREE", "TRIG", "ONE SHOT", "SYNC", "SYNC TRG", "SYNC ONE"}, sxl::kSync));
-    addParam(floatParam("lfocut", "LFO Cut", -100, 100, 0, "", 0));
-    addParam(floatParam("envcut", "Env Cut", -100, 100, 0, "", 0));
+    addParam(floatParam("lfocut", "LFO Amt", -100, 100, 0, "", 0));
+    addParam(floatParam("envcut", "Env Amt", -100, 100, 0, "", 0));
     addParam(logParam("edecay", "Decay", 10, 8000, 400, "", 0));
+    addParam(choiceParam("l2shape", "Shape 2", {"SINE", "TRI", "SAW UP", "SAW DN", "SQUARE", "S+H", "RANDOM", "PLUCK"}, 0));
+    addParam(floatParam("l2rate", "Rate 2", 0, 1, sxl::rateFor("1 BAR"), "", 3));
+    addParam(choiceParam("l2run", "Run 2", {"FREE", "TRIG", "ONE SHOT", "SYNC", "SYNC TRG", "SYNC ONE"}, sxl::kSync));
+    addParam(floatParam("l2stretch", "Str Amt", -100, 100, 0, "", 0));
+    addParam(floatParam("l2cycle", "Cyc Amt", -100, 100, 0, "", 0));
+    addParam(floatParam("l2pitch", "Pit Amt", -100, 100, 0, "", 0));
+    lfo_.id = 1u; lfo2_.id = 2u;
     if (numParams() != kNumParams) mpc::log("StretchSampler: parameter count mismatch");
     browser_.begin();
   }
@@ -104,7 +114,7 @@ class StretchSampler : public Plugin {
   void reset() override {
     for (Voice &v : v_) { v.live.reset(); v.key = -1; finish(v); }
     vol_ = volume();
-    lfo_.pos = 0.0; lfo_.seed = 1u; lfo_.out = 0.f;
+    for (sxl::Lfo *l : {&lfo_, &lfo2_}) { l->pos = 0.0; l->seed = l->id; l->out = 0.f; }
     snap_ = true;
   }
 
@@ -126,12 +136,16 @@ class StretchSampler : public Plugin {
     const float volTo = volume(), volStep = (volTo - vol_) / (float)std::max(1, ctx.numFrames);
 
     readMod();
+    sway();
     const bool song = ctx.transport.valid && ctx.transport.playing && ctx.transport.ppqValid;
     int ev = 0;
     for (int i = 0; i < ctx.numFrames; ++i) {
       if (++since_ >= kEvery) {
         since_ = 0;
-        lfo_.advance(kEvery, kRate, bpm_, song ? std::max(0.0, ctx.transport.ppqPos + i * bpm_ / 60.0 / kRate) : -1.0, 1.f, snap_);
+        const double at = song ? std::max(0.0, ctx.transport.ppqPos + i * bpm_ / 60.0 / kRate) : -1.0;
+        lfo_.advance(kEvery, kRate, bpm_, at, 1.f, snap_);
+        lfo2_.advance(kEvery, kRate, bpm_, at, 1.f, snap_);
+        sway();
         snap_ = false;
         cut_ += (cutTo_ - cut_) * 0.06f;  // 6 ms
         for (Voice &v : v_) if (v.on) { v.env *= envStep_; move(v); }
@@ -140,12 +154,13 @@ class StretchSampler : public Plugin {
       float l = 0, r = 0;
       for (Voice &v : v_) {
         if (!v.on) continue;
-        const double pct = v.fitBeats > 0
+        double pct = v.fitBeats > 0
             ? std::min(2000.0, std::max(25.0, v.fitBeats * 60.0 / bpm_ * kRate / (double)v.window * 100.0)) : knobStretch_;
-        const double st = clamp(semis_ + v.keySemis, -36.0, 36.0);
+        if (swayStretch_ != 1.0) pct = clamp(pct * swayStretch_, 25.0, 2000.0);
+        const double st = clamp(semis_ + v.keySemis + swayPitch_, -36.0, 36.0);
         if (st != v.semis) { v.semis = st; v.rate = std::exp2(st / 12.0); }
         float a, b;
-        v.live.next(cycle_, pct * 0.01, v.rate, kRate, v.frames, false, v.loop, a, b);
+        v.live.next(swayCycle_, pct * 0.01, v.rate, kRate, v.frames, false, v.loop, a, b);
         v.fade = std::min(1.f, v.fade + v.fadeStep);
         if (filter_ || v.wet > 0.f) filter(v, a, b);
         const float g = v.gain * v.fade;
@@ -175,7 +190,7 @@ class StretchSampler : public Plugin {
         break;
       }
       case kReso: std::snprintf(b, sizeof(b), "%d%%", n); break;
-      case kLfoCut: case kEnvCut: std::snprintf(b, sizeof(b), n > 0 ? "+%d%%" : "%d%%", n); break;
+      case kLfoCut: case kEnvCut: case kL2Str: case kL2Cyc: case kL2Pit: std::snprintf(b, sizeof(b), n > 0 ? "+%d%%" : "%d%%", n); break;
       case kEDecay:
         if (n < 1000) std::snprintf(b, sizeof(b), "%d ms", n);
         else std::snprintf(b, sizeof(b), "%.1f s", (double)v * 0.001);
@@ -184,8 +199,8 @@ class StretchSampler : public Plugin {
         if (v < 1000.f) std::snprintf(b, sizeof(b), "%d Hz", n);
         else std::snprintf(b, sizeof(b), "%.1f k", (double)v * 0.001);
         break;
-      case kL1Rate:
-        if (sxl::inBeats(getInt(kL1Run))) { out = sxl::kDivs[sxl::divOf(v)].name; return true; }
+      case kL1Rate: case kL2Rate:
+        if (sxl::inBeats(getInt(index + 1))) { out = sxl::kDivs[sxl::divOf(v)].name; return true; }
         std::snprintf(b, sizeof(b), sxl::hzOf(v) < 1.f ? "%.2f Hz" : (sxl::hzOf(v) < 10.f ? "%.1f Hz" : "%.0f Hz"), (double)sxl::hzOf(v));
         break;
       case kPlace: out = browser_.placeText(); return true;
@@ -215,6 +230,8 @@ class StretchSampler : public Plugin {
 
   void readMod() {
     lfo_.shape = getInt(kL1Shape); lfo_.rate = get(kL1Rate); lfo_.run = getInt(kL1Run);
+    lfo2_.shape = getInt(kL2Shape); lfo2_.rate = get(kL2Rate); lfo2_.run = getInt(kL2Run);
+    strAmt_ = get(kL2Str) * 0.01f; cycAmt_ = get(kL2Cyc) * 0.01f; pitAmt_ = get(kL2Pit) * 0.01f;
     cutTo_ = std::log2(get(kCutoff));
     reso_ = get(kReso) * 0.0093f;
     lfoCut_ = get(kLfoCut) * 0.01f;
@@ -223,8 +240,15 @@ class StretchSampler : public Plugin {
     kind_ = getInt(kFilter);
     // a low-pass that is wide open and that nothing moves does nothing: leave the sound exactly alone
     filter_ = kind_ > kLP12 || get(kCutoff) < 17900.f || reso_ > 0.f || lfoCut_ != 0.f || envCut_ != 0.f;
-    const int beats = sxl::inBeats(lfo_.run);
+    const int beats = sxl::inBeats(lfo_.run) | sxl::inBeats(lfo2_.run) << 1;
     if (beats != beats_) { if (beats_ >= 0) requestDisplayUpdate(); beats_ = beats; }  // Rate reads in beats or Hz
+  }
+  // LFO 2: Stretch up to 4x and a quarter, Cycle up to 8x and an eighth, Pitch an octave (fine near 0).
+  void sway() {
+    const float x = lfo2_.out;
+    swayStretch_ = strAmt_ == 0.f ? 1.0 : (double)std::exp2(2.f * strAmt_ * x);
+    swayCycle_ = cycAmt_ == 0.f ? cycle_ : clamp((int)std::lround((float)cycle_ * std::exp2(3.f * cycAmt_ * x)), 20, 2000);
+    swayPitch_ = pitAmt_ == 0.f ? 0.0 : (double)(12.f * pitAmt_ * std::fabs(pitAmt_) * x);
   }
   // The LFO and the envelope close the filter from where Cutoff is, so they are heard even with it wide open.
   void move(Voice &v) {
@@ -291,7 +315,7 @@ class StretchSampler : public Plugin {
     v.age = ++clock_;
     v.env = 1.f;
     v.wet = filter_ ? 1.f : 0.f;
-    if (sxl::perNote(lfo_.run)) { lfo_.restart(); snap_ = held == 0; since_ = kEvery; }
+    for (sxl::Lfo *l : {&lfo_, &lfo2_}) if (sxl::perNote(l->run)) { l->restart(); if (held == 0) snap_ = true; since_ = kEvery; }
     for (int c = 0; c < 2; ++c) { v.f1[c].reset(); v.f2[c].reset(); }
     move(v);
     v.live.start(smp->data.data() + a * 2, v.window);
@@ -320,7 +344,10 @@ class StretchSampler : public Plugin {
   double knobStretch_ = 200, semis_ = 0, bpm_ = 120;
   float vol_ = 0.9f;
   uint32_t clock_ = 0;
-  sxl::Lfo lfo_;
+  sxl::Lfo lfo_, lfo2_;
+  float strAmt_ = 0.f, cycAmt_ = 0.f, pitAmt_ = 0.f;
+  double swayStretch_ = 1.0, swayPitch_ = 0.0;
+  int swayCycle_ = 800;
   bool filter_ = false, snap_ = true;
   int kind_ = kLP24, since_ = kEvery, beats_ = -1;
   float cut_ = 14.1f, cutTo_ = 14.1f, reso_ = 0.f, lfoCut_ = 0.f, envCut_ = 0.f, envStep_ = 1.f;

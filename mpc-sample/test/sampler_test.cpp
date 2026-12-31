@@ -248,12 +248,17 @@ int main(int argc, char **argv) {
   auto apartDb = [](const Buf &x, const Buf &y) { double d = 0, r = 0; for (size_t i = 0; i < x.size(); ++i) { d += pow(x[i] - y[i], 2); r += pow(x[i], 2); } return 10 * log10(d / r + 1e-20); };
   auto hit = [](Synth &s) { s.run(.1); return s.run(2, {{.1, 0x90, 60, 127}, {.8, 0x90, 60, 100}}); };
   { Synth a; const Buf dry = hit(a);
-    for (const char *k : {"Shape", "Rate", "Run", "Decay"}) { Synth b; b.set(k, .9f); CHECK(apartDb(dry, hit(b)) < -180, "%s alone changes the sound", k); }
-    struct { const char *k; float v; } on[] = {{"Cutoff", .5f}, {"LFO Cut", .9f}, {"LFO Cut", .1f}, {"Env Cut", .9f}, {"Env Cut", .1f}, {"Filter", 1}, {"Filter", .67f}};
+    for (const char *k : {"Shape", "Rate", "Run", "Decay", "Shape 2", "Rate 2", "Run 2"}) { Synth b; b.set(k, .9f); CHECK(apartDb(dry, hit(b)) < -180, "%s alone changes the sound", k); }
+    struct { const char *k; float v; } on[] = {{"Cutoff", .5f}, {"LFO Amt", .9f}, {"LFO Amt", .1f}, {"Env Amt", .9f}, {"Env Amt", .1f}, {"Filter", 1}, {"Filter", .67f}, {"Str Amt", .8f}, {"Str Amt", .2f}, {"Cyc Amt", .8f}, {"Cyc Amt", .2f}, {"Pit Amt", .8f}};
     for (auto &x : on) { Synth b; b.set(x.k, x.v); const Buf o = hit(b); CHECK(finite(o) && peak(o) <= .971f && apartDb(dry, o) > -20, "%s at %.1f does nothing (%.0f dB)", x.k, x.v, apartDb(dry, o)); }
-    // each LFO knob matters once LFO Cut is up
-    Synth c; c.set("LFO Cut", 1); const Buf moved = hit(c);
-    for (const char *k : {"Shape", "Rate", "Run"}) { Synth b; b.set("LFO Cut", 1); b.set(k, .1f); if (k[0] == 'S') b.set(k, .57f); CHECK(apartDb(moved, hit(b)) > -20, "%s does nothing with LFO Cut up", k); }
+    // each LFO knob matters once LFO Amt is up
+    Synth c; c.set("LFO Amt", 1); const Buf moved = hit(c);
+    for (const char *k : {"Shape", "Rate", "Run"}) { Synth b; b.set("LFO Amt", 1); b.set(k, .1f); if (k[0] == 'S') b.set(k, .57f); CHECK(apartDb(moved, hit(b)) > -20, "%s does nothing with LFO Amt up", k); }
+    for (const char *to : {"Str Amt", "Cyc Amt"}) { Synth d; d.set(to, 1); const Buf m2 = hit(d); for (const char *k : {"Shape 2", "Rate 2", "Run 2"}) { Synth b; b.set(to, 1); b.set(k, k[0] == 'S' ? .57f : .1f); CHECK(apartDb(m2, hit(b)) > -20, "%s does nothing to %s", k, to); } }
+    // held at the top of a square, LFO 2 is the same as turning the knob: Stretch 100 -> 400 %, Cycle 100 -> 800
+    for (int k = 0; k < 2; ++k) { Synth b, w; for (Synth *s : {&b, &w}) { stretch(*s, k ? 200 : 100); s->set("Cycle", logf((k ? 100 : 800) / 20.f) / logf(100.f)); }
+      b.pick("Shape 2", "SQUARE"); b.pick("Run 2", "TRIG"); b.pick("Rate 2", "0.10 Hz"); b.set(k ? "Cyc Amt" : "Str Amt", 1); if (k) w.set("Cycle", logf(40.f) / logf(100.f)); else stretch(w, 400);
+      const double d = apartDb(hit(w), hit(b)); printf("5b) LFO 2 at the top of %s against the knob: %.0f dB\n", k ? "Cycle" : "Stretch", d); CHECK(d < -40, "LFO 2 depth on %s (%.0f dB)", k ? "Cycle" : "Stretch", d); }
     { Synth b; b.set("Cutoff", .3f); b.run(.05); b.set("Cutoff", 1); b.run(1); CHECK(apartDb(dry, hit(b)) < -180, "opened again, the filter isn't out of the way"); }
     Synth t; const char *want[] = {"0.02 Hz", "8 BARS"}; for (int k = 0; k < 2; ++k) { t.pick("Run", k ? "SYNC" : "FREE"); t.set("Rate", 0); t.run(.02); CHECK(t.text(t.par("Rate")) == want[k], "LFO Rate reads %s", t.text(t.par("Rate")).c_str()); } }
   // clicks: a dark tone, sharp LFO, knobs swept
@@ -262,9 +267,12 @@ int main(int argc, char **argv) {
     Buf t((size_t)(8 * SR) * 2); for (size_t i = 0; i < t.size() / 2; ++i) t[2 * i] = t[2 * i + 1] = .5f * sinf(6.2831853f * 130 * i / SR); writeWav(own, t);
     struct { const char *n; std::function<void(Synth &)> f; std::function<void(Synth &, float)> mv; } c[] = {
       {"nothing", [](Synth &) {}, nullptr},
-      {"square LFO", [](Synth &s) { s.set("Cutoff", .6f); s.pick("Shape", "SQUARE"); s.set("LFO Cut", .9f); }, nullptr},
+      {"square LFO", [](Synth &s) { s.set("Cutoff", .6f); s.pick("Shape", "SQUARE"); s.set("LFO Amt", .9f); }, nullptr},
       {"Cutoff swept", [](Synth &) {}, [](Synth &s, float x) { const float p = fmodf(x, 1.f); s.set("Cutoff", .3f + .7f * (p < .5f ? 2 * p : 2 - 2 * p)); }},
-      {"LFO Cut on and off", [](Synth &s) { s.set("Cutoff", .5f); }, [](Synth &s, float x) { s.set("LFO Cut", (int)(x * 3) % 2 ? .8f : .5f); }}};
+      {"LFO 2 on Pitch", [](Synth &s) { s.pick("Rate 2", "1/8"); s.set("Pit Amt", .8f); }, nullptr},
+      {"LFO 2 on Stretch", [](Synth &s) { s.pick("Rate 2", "1/8"); s.set("Str Amt", 1); }, nullptr},
+      {"LFO 2 on Cycle", [](Synth &s) { s.pick("Shape 2", "SQUARE"); s.pick("Rate 2", "1/8"); s.set("Cyc Amt", .75f); }, nullptr},
+      {"LFO Amt on and off", [](Synth &s) { s.set("Cutoff", .5f); }, [](Synth &s, float x) { s.set("LFO Amt", (int)(x * 3) % 2 ? .8f : .5f); }}};
     for (auto &x : c) { Synth s; CHECK(s.find("Sample", "AB Low"), "no tone"); stretch(s, 100); s.set("Velocity", 0); x.f(s); s.run(.05);
       const Buf o = s.run(4, {{0, 0x90, 60, 127}}, 128, [&](float q) { if (x.mv && q > 1) x.mv(s, q); }); const float d = 20 * log10f(clickPeak(o, .3f, 3.9f) / std::max(.05f, peak(o)) + 1e-9f);
       printf("5b) clicks, %-20s %6.1f dB\n", x.n, d); CHECK(d < -40, "%s clicks (%.0f dB)", x.n, d); }
@@ -272,7 +280,7 @@ int main(int argc, char **argv) {
 
   // 6) Text, stereo, CPU.
   { Synth s; for (int p = 0; p < s.e->numParams; ++p) { CHECK(s.name(p).size() <= 9, "name"); for (int i = 0; i <= 200; ++i) { s.e->setParameter(s.e, p, i / 200.f); if (p >= 3 && p <= 5) { if (i % 10) continue; s.settle(40); } const std::string t = s.text(p); CHECK(!t.empty() && t.size() <= (p >= 3 && p <= 5 ? 11u : 8u), "%s: %s", s.name(p).c_str(), t.c_str()); } } }
-  { Synth s; s.pick("Voices", "POLY"); norm(s, "Key Track", 1); stretch(s, 800); s.set("LFO Cut", .9f); s.run(.02);
+  { Synth s; s.pick("Voices", "POLY"); norm(s, "Key Track", 1); stretch(s, 800); s.set("LFO Amt", .9f); s.set("Str Amt", .7f); s.set("Cyc Amt", .7f); s.set("Pit Amt", .7f); s.run(.02);
     const auto a = std::chrono::steady_clock::now(); s.run(5, {{0, 0x90, 48, 127}, {0, 0x90, 55, 127}, {0, 0x90, 63, 127}, {0, 0x90, 67, 127}});
     printf("6) CPU, 4 notes at different pitches: %.2f %% of real time on this machine\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count() / 5 * 100); }
 

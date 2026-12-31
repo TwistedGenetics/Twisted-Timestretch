@@ -17,8 +17,10 @@ Install steps: [INSTALL.txt](INSTALL.txt) (also in the zip). A test break is inc
 | 5 KEYS | Key Track Off / On | Root | Fine |
 | 6 LEVEL | Attack | Velocity | Volume |
 | 7 FILTER | Filter: LP 24, LP 12, BAND, HIGH | Cutoff | Reso |
-| 8 LFO | Shape | Rate | Run: FREE, TRIG, ONE SHOT, SYNC, SYNC TRG, SYNC ONE |
-| 9 MOVE | LFO Cut | Env Cut | Decay |
+| 8 LFO 1 | Shape | Rate | Run: FREE, TRIG, ONE SHOT, SYNC, SYNC TRG, SYNC ONE |
+| 9 LFO 1 AMT | LFO Amt | Env Amt | Decay |
+| 10 LFO 2 | Shape 2 | Rate 2 | Run 2 |
+| 11 LFO 2 AMT | Str Amt | Cyc Amt | Pit Amt |
 
 - **Place** is a top-level folder on the card, CARD (loose WAVs at the top), or MY WAVS (the plugin's own `data/Samples`). **Folder** steps through every folder inside it that has WAVs; one with more than 32 is split into banks ("Kicks 1", "Kicks 2"). **Sample** loads as you stop turning.
 - A new WAV saved into the open folder appears within a few seconds, without a restart. It has to be a WAV file on the card: a resample that is only in an unsaved project isn't one yet.
@@ -27,8 +29,9 @@ Install steps: [INSTALL.txt](INSTALL.txt) (also in the zip). A test break is inc
 - **Pitch** doesn't change the length.
 - **Key Track** off: every pad plays the sample at its own pitch. On: pads play it chromatically around Root (60 = C3).
 - Stretch, Cycle and Pitch can be turned while a note sounds. Sample, the TRIM page and the PLAY page apply from the next note.
-- **LFO Cut** and **Env Cut** close the filter from wherever Cutoff is, so they are heard even with it wide open. With LP, Cutoff up, Reso 0 and both at 0 %, the filter is skipped.
+- LFO 1 moves the filter: **LFO Amt** says how much. **LFO Amt** and **Env Amt** close the filter from wherever Cutoff is, so they are heard even with it wide open. With LP, Cutoff up, Reso 0 and both at 0 %, the filter is skipped.
 - LFO **Run**: SYNC follows the song in beats, TRIG restarts with each note, ONE SHOT plays once per note; SYNC TRG and SYNC ONE are the same in beats. Rate reads in beats or Hz to match.
+- **LFO 2 AMT** sends LFO 2 to Stretch (up to 4x and a quarter), Cycle (up to 8x and an eighth) and Pitch (an octave). It moves them around where their knobs are; minus turns it upside down. A moving Stretch changes how long the sample lasts, so with Fit on it won't land exactly on the bar.
 - A project remembers where its sample is on the card, so adding files doesn't change old projects. Don't move or rename a WAV that a project uses.
 
 ## Same sound as Choppage
@@ -37,14 +40,15 @@ From v0.3.0 it uses Choppage's live Akai grains, like the Knob FX. The test comp
 
 ## Built on v0.3.0
 
-v0.3.0 is the version confirmed on a real MPC Sample. v0.4.0 and v0.5.0 (57 and 60 controls) went wrong there: knobs did little and the sound was off. Their matrix, second LFO, full envelope and presets are left out until this step is confirmed. The first six pages, the screens and the engine are v0.3.0's.
+v0.3.0 is the version confirmed on a real MPC Sample. v0.4.0 and v0.5.0 (57 and 60 controls) went wrong there: knobs did little and the sound was off. Their matrix, full envelope and presets are left out until this step is confirmed. The first six pages, the screens and the engine are v0.3.0's.
 
 ## Test checklist (on the MPC Sample)
 
 Save your project first. Use a new track, not one saved with v0.4.0 or v0.5.0.
 
 - [ ] **Same as v0.3.0**: the same sound, and Stretch and Cycle do as much as before.
-- [ ] **FILTER**: Cutoff down darkens it. **MOVE**: LFO Cut up, the filter moves with the beat; Env Cut up, each hit starts bright and closes.
+- [ ] **LFO 2 AMT**: Str Amt up, the stretch speeds up and drags. Cyc Amt up, the metallic ring sweeps.
+- [ ] **FILTER**: Cutoff down darkens it. **LFO 1 AMT**: LFO Amt up, the filter moves with the beat; Env Amt up, each hit starts bright and closes.
 
 - [ ] **Loads** in SXL's instrument selector; the test break plays.
 - [ ] **Browsing**: on the SAMPLE page, does Place list the folders on your card? Step to a folder and load a WAV.
