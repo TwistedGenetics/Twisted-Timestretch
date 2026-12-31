@@ -47,6 +47,7 @@ v0.3.0 is the version confirmed on a real MPC Sample. v0.4.0 and v0.5.0 (57 and 
 Save your project first. Use a new track, not one saved with v0.4.0 or v0.5.0.
 
 - [ ] **Same as v0.3.0**: the same sound, and Stretch and Cycle do as much as before.
+- [ ] **No clicks**: LFO Amt up with SINE, then SQUARE, then Run TRIG with quick repeated notes.
 - [ ] **LFO 2 AMT**: Str Amt up, the stretch speeds up and drags. Cyc Amt up, the metallic ring sweeps.
 - [ ] **FILTER**: Cutoff down darkens it. **LFO 1 AMT**: LFO Amt up, the filter moves with the beat; Env Amt up, each hit starts bright and closes.
 

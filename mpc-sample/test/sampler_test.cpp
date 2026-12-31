@@ -20,6 +20,8 @@ static const float SR = 44100.f;
 static int g_fail = 0, g_pass = 0;
 #define CHECK(ok, ...) do { if (ok) ++g_pass; else { ++g_fail; if (g_fail < 40) { printf("FAIL  "); printf(__VA_ARGS__); printf("\n"); } } } while (0)
 static VstTimeInfo g_time;
+static bool g_play = false;
+static double g_beat = 0, g_tick = 0;  // g_tick: a host whose song position moves in steps
 static VstIntPtr host(AEffect *, VstInt32 op, VstInt32, VstIntPtr, void *, float) {
   if (op == audioMasterVersion) return 2400;
   if (op == audioMasterGetTime) return (VstIntPtr)&g_time;
@@ -78,6 +80,9 @@ struct Synth {
     for (int p = 0; p < N; p += block) {
       const int n = std::min(block, N - p);
       if (knob) knob(p / SR);
+      g_time.flags = kVstTempoValid | (g_play ? kVstPpqPosValid | kVstTransportPlaying : 0);
+      g_time.ppqPos = g_tick > 0 ? floor(g_beat / g_tick) * g_tick : g_beat;
+      if (g_play) g_beat += n * g_time.tempo / 60.0 / SR;
       for (; k < ev.size() && ev[k].t * SR < p + n; ++k) send(ev[k].a, ev[k].b, ev[k].c, std::max(0, (int)(ev[k].t * SR) - p));
       std::fill(l.begin(), l.end(), 0.f); std::fill(r.begin(), r.end(), 0.f);
       float *b[2] = {l.data(), r.data()};
@@ -276,6 +281,25 @@ int main(int argc, char **argv) {
     for (auto &x : c) { Synth s; CHECK(s.find("Sample", "AB Low"), "no tone"); stretch(s, 100); s.set("Velocity", 0); x.f(s); s.run(.05);
       const Buf o = s.run(4, {{0, 0x90, 60, 127}}, 128, [&](float q) { if (x.mv && q > 1) x.mv(s, q); }); const float d = 20 * log10f(clickPeak(o, .3f, 3.9f) / std::max(.05f, peak(o)) + 1e-9f);
       printf("5b) clicks, %-20s %6.1f dB\n", x.n, d); CHECK(d < -40, "%s clicks (%.0f dB)", x.n, d); }
+    // the same as a real player might: a stepping song position, a looping song, notes over notes, resonance
+    struct Hard { const char *n; std::function<void(Synth &)> f; double tick; bool loop, notes; };
+    const Hard h[] = {
+      {"plain retrigger", [](Synth &) {}, 0, false, true},
+      {"sine, smooth song", [](Synth &s) { s.set("LFO Amt", 1); }, 0, false, false},
+      {"sine, song in 1/96", [](Synth &s) { s.set("LFO Amt", 1); }, 1 / 96., false, false},
+      {"sine, song in 1/24", [](Synth &s) { s.set("LFO Amt", 1); }, 1 / 24., false, false},
+      {"fast sine, in 1/96", [](Synth &s) { s.set("LFO Amt", 1); s.pick("Rate", "1/16"); }, 1 / 96., false, false},
+      {"song loops", [](Synth &s) { s.set("LFO Amt", 1); s.pick("Rate", "1/2 D"); }, 0, true, false},
+      {"sine, Reso 80", [](Synth &s) { s.set("LFO Amt", 1); s.set("Cutoff", .6f); s.set("Reso", .8f); }, 0, false, false},
+      {"square", [](Synth &s) { s.set("LFO Amt", 1); s.set("Cutoff", .6f); s.pick("Shape", "SQUARE"); s.pick("Rate", "1/8"); }, 0, false, false},
+      {"square, Reso 80", [](Synth &s) { s.set("LFO Amt", 1); s.set("Cutoff", .6f); s.set("Reso", .8f); s.pick("Shape", "SQUARE"); s.pick("Rate", "1/8"); }, 0, false, false},
+      {"saw, Reso 50", [](Synth &s) { s.set("LFO Amt", 1); s.set("Cutoff", .6f); s.set("Reso", .5f); s.pick("Shape", "SAW DN"); s.pick("Rate", "1/8"); }, 0, false, false},
+      {"TRIG retriggered", [](Synth &s) { s.set("LFO Amt", 1); s.set("Cutoff", .6f); s.pick("Shape", "SAW DN"); s.pick("Run", "SYNC TRG"); }, 0, false, true},
+      {"LFO 2 TRIG on Pitch", [](Synth &s) { s.set("Pit Amt", 1); s.pick("Shape 2", "SAW DN"); s.pick("Run 2", "SYNC TRG"); s.pick("Rate 2", "1/4"); }, 0, false, true}};
+    writeWav(own, t);
+    for (auto &x : h) { Synth s; CHECK(s.find("Sample", "AB Low"), "no tone"); stretch(s, 100); s.set("Velocity", 0); s.set("Attack", .2f); x.f(s); s.run(.05); std::vector<Ev> ev; for (int i = 0; i < (x.notes ? 30 : 1); ++i) ev.push_back({i * .13, 0x90, 60, 127});
+      g_play = true; g_beat = 0; g_tick = x.tick; const Buf o = s.run(4, ev, 128, [&](float) { if (x.loop && g_beat >= 1.7) g_beat -= 1.7; }); g_play = false; g_tick = 0;
+      const float d = 20 * log10f(clickPeak(o, .3f, 3.9f) / std::max(.05f, peak(o)) + 1e-9f); printf("5c) %-24s %6.1f dB\n", x.n, d); CHECK(d < -60, "%s clicks (%.0f dB)", x.n, d); }
     remove(own.c_str()); }
 
   // 6) Text, stereo, CPU.

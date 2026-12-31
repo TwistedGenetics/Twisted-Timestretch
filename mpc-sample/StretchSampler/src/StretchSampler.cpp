@@ -36,7 +36,8 @@ enum Params {
 };
 enum { kOneShot, kGate, kLoop };
 enum { kLP24, kLP12, kBand, kHigh };
-constexpr int kEvery = 16;  // the LFO, envelope and filter move every 16 samples
+constexpr int kEvery = 8;      // the LFOs, envelope and filter move every 8 samples
+constexpr float kRound = 0.06f;  // twice over, 3 ms each: sharp LFO edges and restarts don't click
 using browse::kRate;
 constexpr float kFitBeats[] = {0, 1, 2, 4, 8, 16, 32};
 
@@ -55,7 +56,7 @@ class StretchSampler : public Plugin {
     i.name = "Stretch Sampler";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 's', 's');
-    i.version = 700;
+    i.version = 701;
     i.isInstrument = true;
     i.numInputs = 0;
     i.numOutputs = 2;
@@ -115,7 +116,7 @@ class StretchSampler : public Plugin {
     for (Voice &v : v_) { v.live.reset(); v.key = -1; finish(v); }
     vol_ = volume();
     for (sxl::Lfo *l : {&lfo_, &lfo2_}) { l->pos = 0.0; l->seed = l->id; l->out = 0.f; }
-    snap_ = true;
+    wasSong_ = false;
   }
 
   // The project remembers the sample by where it is on the card, so adding
@@ -138,17 +139,22 @@ class StretchSampler : public Plugin {
     readMod();
     sway();
     const bool song = ctx.transport.valid && ctx.transport.playing && ctx.transport.ppqValid;
+    // Our own beat clock, drawn to the song's: a song position that moves in steps doesn't shake the LFOs.
+    if (song) {
+      const double off = ctx.transport.ppqPos - beat_;
+      beat_ = !wasSong_ || std::fabs(off) > 0.1 ? ctx.transport.ppqPos : beat_ + off * 0.02;
+    }
+    wasSong_ = song;
     int ev = 0;
     for (int i = 0; i < ctx.numFrames; ++i) {
       if (++since_ >= kEvery) {
         since_ = 0;
-        const double at = song ? std::max(0.0, ctx.transport.ppqPos + i * bpm_ / 60.0 / kRate) : -1.0;
-        lfo_.advance(kEvery, kRate, bpm_, at, 1.f, snap_);
-        lfo2_.advance(kEvery, kRate, bpm_, at, 1.f, snap_);
+        beat_ += kEvery * bpm_ / 60.0 / kRate;
+        const double at = song ? std::max(0.0, beat_) : -1.0;
+        for (sxl::Lfo *l : {&lfo_, &lfo2_}) l->advance(kEvery, kRate, bpm_, at, 1.f, true);  // each note rounds it for itself
         sway();
-        snap_ = false;
-        cut_ += (cutTo_ - cut_) * 0.06f;  // 6 ms
-        for (Voice &v : v_) if (v.on) { v.env *= envStep_; move(v); }
+        cut_ += (cutTo_ - cut_) * 0.03f;  // 6 ms
+        for (Voice &v : v_) if (v.on) { v.env *= envStep_; move(v, false); }
       }
       while (ev < ctx.numMidiEvents && ctx.midi[ev].sampleOffset <= i) midi(ctx.midi[ev++]);
       float l = 0, r = 0;
@@ -157,16 +163,18 @@ class StretchSampler : public Plugin {
         double pct = v.fitBeats > 0
             ? std::min(2000.0, std::max(25.0, v.fitBeats * 60.0 / bpm_ * kRate / (double)v.window * 100.0)) : knobStretch_;
         if (swayStretch_ != 1.0) pct = clamp(pct * swayStretch_, 25.0, 2000.0);
-        const double st = clamp(semis_ + v.keySemis + swayPitch_, -36.0, 36.0);
+        const double st = clamp(semis_ + v.keySemis + v.pitch2, -36.0, 36.0);
         if (st != v.semis) { v.semis = st; v.rate = std::exp2(st / 12.0); }
         float a, b;
         v.live.next(swayCycle_, pct * 0.01, v.rate, kRate, v.frames, false, v.loop, a, b);
         v.fade = std::min(1.f, v.fade + v.fadeStep);
         if (filter_ || v.wet > 0.f) filter(v, a, b);
-        const float g = v.gain * v.fade;
+        float g = v.gain * v.fade;
+        const bool over = !v.live.sounding();
+        if (over && v.wet > 0.f) g *= v.tail = std::max(0.f, v.tail - 1.f / 700.f);  // the filter rings on for 16 ms
         l += a * g;
         r += b * g;
-        if (!v.live.sounding()) { finish(v); v.key = -1; }
+        if (over && (v.wet <= 0.f || v.tail <= 0.f)) { finish(v); v.key = -1; }
       }
       vol_ += volStep;
       ctx.outputs[0][i] = limit(l * vol_);
@@ -224,6 +232,8 @@ class StretchSampler : public Plugin {
     double semis = 0, rate = 1;
     browse::Loaded *from = nullptr;
     uint32_t age = 0;
+    float cut1 = 14.f, cut2 = 14.f, pitch1 = 0.f, pitch2 = 0.f;
+    float tail = 1.f;
     float env = 0.f, wet = 0.f;  // wet: how much of the filter, glides so it never clicks in
     mpc::dsp::SVF f1[2], f2[2];
   };
@@ -248,21 +258,26 @@ class StretchSampler : public Plugin {
     const float x = lfo2_.out;
     swayStretch_ = strAmt_ == 0.f ? 1.0 : (double)std::exp2(2.f * strAmt_ * x);
     swayCycle_ = cycAmt_ == 0.f ? cycle_ : clamp((int)std::lround((float)cycle_ * std::exp2(3.f * cycAmt_ * x)), 20, 2000);
-    swayPitch_ = pitAmt_ == 0.f ? 0.0 : (double)(12.f * pitAmt_ * std::fabs(pitAmt_) * x);
+    swayPitch_ = 12.f * pitAmt_ * std::fabs(pitAmt_) * x;
   }
   // The LFO and the envelope close the filter from where Cutoff is, so they are heard even with it wide open.
-  void move(Voice &v) {
-    if (!filter_ && v.wet <= 0.f) return;
+  void move(Voice &v, bool first) {
+    v.pitch1 = first ? swayPitch_ : v.pitch1 + (swayPitch_ - v.pitch1) * kRound;
+    v.pitch2 = first || std::fabs(v.pitch1 - v.pitch2) < 1e-5f ? v.pitch1 : v.pitch2 + (v.pitch1 - v.pitch2) * kRound;
+    if (swayPitch_ == 0.f && std::fabs(v.pitch1) < 1e-4f) v.pitch1 = v.pitch2 = 0.f;
     float cut = cut_ + 2.5f * (lfoCut_ * lfo_.out - std::fabs(lfoCut_));
     cut += 5.f * (envCut_ > 0.f ? envCut_ * (v.env - 1.f) : envCut_ * v.env);
-    const float hz = clamp(std::exp2(cut), 20.f, 20000.f);
+    v.cut1 = first ? cut : v.cut1 + (cut - v.cut1) * kRound;
+    v.cut2 = first ? cut : v.cut2 + (v.cut1 - v.cut2) * kRound;
+    if (!filter_ && v.wet <= 0.f) return;
+    const float hz = clamp(std::exp2(v.cut2), 20.f, 20000.f);
     for (int c = 0; c < 2; ++c) {
       v.f1[c].set(hz, kind_ == kLP24 ? reso_ * 0.35f : reso_);
       if (kind_ == kLP24) v.f2[c].set(hz, reso_);
     }
   }
   void filter(Voice &v, float &l, float &r) {
-    v.wet = clamp(v.wet + (filter_ ? 0.005f : -0.005f), 0.f, 1.f);
+    v.wet = clamp(v.wet + (filter_ ? 0.003f : -0.003f), 0.f, 1.f);
     float *x[2] = {&l, &r};
     for (int c = 0; c < 2; ++c) {
       float lp, bp, hp;
@@ -313,11 +328,12 @@ class StretchSampler : public Plugin {
     v.fade = at < 1.f ? 1.f : 0.f;
     v.fadeStep = at < 1.f ? 1.f : 1.f / at;
     v.age = ++clock_;
-    v.env = 1.f;
+    v.env = v.tail = 1.f;
     v.wet = filter_ ? 1.f : 0.f;
-    for (sxl::Lfo *l : {&lfo_, &lfo2_}) if (sxl::perNote(l->run)) { l->restart(); if (held == 0) snap_ = true; since_ = kEvery; }
+    for (sxl::Lfo *l : {&lfo_, &lfo2_}) if (sxl::perNote(l->run)) { l->restart(); l->advance(0, kRate, bpm_, -1.0, 1.f, true); }
+    sway();
     for (int c = 0; c < 2; ++c) { v.f1[c].reset(); v.f2[c].reset(); }
-    move(v);
+    move(v, true);
     v.live.start(smp->data.data() + a * 2, v.window);
   }
 
@@ -346,9 +362,10 @@ class StretchSampler : public Plugin {
   uint32_t clock_ = 0;
   sxl::Lfo lfo_, lfo2_;
   float strAmt_ = 0.f, cycAmt_ = 0.f, pitAmt_ = 0.f;
-  double swayStretch_ = 1.0, swayPitch_ = 0.0;
+  double swayStretch_ = 1.0, beat_ = 0.0;
+  float swayPitch_ = 0.f;
   int swayCycle_ = 800;
-  bool filter_ = false, snap_ = true;
+  bool filter_ = false, wasSong_ = false;
   int kind_ = kLP24, since_ = kEvery, beats_ = -1;
   float cut_ = 14.1f, cutTo_ = 14.1f, reso_ = 0.f, lfoCut_ = 0.f, envCut_ = 0.f, envStep_ = 1.f;
   browse::Browser browser_;  // last: its thread stops before anything it uses goes
