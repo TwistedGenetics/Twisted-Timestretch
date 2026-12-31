@@ -1,0 +1,87 @@
+name: Build MPC Sample effect
+
+# Builds the Knob FX plugin with Akai's SDK, validates and tests it. When the
+# version in mpc-sample/TimestretchFX/plugin.json has no Release yet, publishes
+# a pre-release tagged mpc-v<version> (never "latest": that stays the Mac one).
+on:
+  push:
+    branches: [main, mpc-sample]
+    paths: ['mpc-sample/**', 'Source/Engine/**', '.github/workflows/mpc-sample.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SDK_COMMIT: 0e1866d2bb7d7527b4a1bde532aa754516bd0544  # release 1.2
+  FOLDER: Twisted Genetics - VST - Twisted Timestretch
+  PROJECT: mpc-sample/TimestretchFX
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm  # 64-bit ARM like the MPC Sample: tests run the shipped file
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: inmusic-software/mpc-plugin-builder-sdk
+          ref: ${{ env.SDK_COMMIT }}
+          path: .deps/mpc-sdk
+
+      - name: The live engine is identical to the original
+        run: |
+          g++ -std=c++17 -O2 -Wall mpc-sample/test/live_exact.cpp Source/Engine/Akaizer.cpp -o live_exact
+          ./live_exact
+
+      - name: Build and validate (Akai's SDK)
+        run: |
+          set -o pipefail
+          python3 .deps/mpc-sdk/tools/build.py "$PROJECT" 2>&1 | tee build.log
+          grep -q '^0 errors, 0 warnings' build.log
+
+      - name: Akai's host simulator
+        run: |
+          for b in 32 128 512; do .deps/mpc-sdk/.sdk-tools/host_sim "$PROJECT/build/$FOLDER/VST/twisted-timestretch-arm64.so" test --seconds 8 --block $b --playing; done
+
+      - name: Our tests (lengths, extremes, clicks, freeze, levels)
+        run: |
+          g++ -std=c++17 -O2 -I.deps/mpc-sdk/framework mpc-sample/test/fx_test.cpp -o fx_test -ldl
+          mkdir -p wavs
+          ./fx_test "$PROJECT/build/$FOLDER/VST/twisted-timestretch-arm64.so" wavs
+
+      - name: Package
+        id: pkg
+        run: |
+          v=$(python3 -c "import json,os;print(json.load(open(os.environ['PROJECT']+'/plugin.json'))['version'])")
+          zip="$PWD/Twisted-Timestretch-MPC-Sample-v$v.zip"
+          (cd mpc-sample && zip -q "$zip" INSTALL.txt)
+          (cd "$PROJECT/build" && zip -qr "$zip" "$FOLDER")
+          unzip -l "$zip"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Timestretch-MPC-Sample
+          path: |
+            *.zip
+            wavs/*.wav
+
+      - name: Publish test release (new versions only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: mpc-v${{ steps.pkg.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already released"; exit 0; fi
+          {
+            echo "**Test release. Not yet confirmed on a real MPC Sample.** Save your project before trying it."
+            echo
+            echo "Download \`$(basename "${{ steps.pkg.outputs.zip }}")\`. Needs firmware 1.4.0 or later."
+            echo
+            echo '```'
+            sed -n '/^INSTALL/,/^Save/p' mpc-sample/INSTALL.txt
+            echo '```'
+            sed -n '/^## Test checklist/,/^## CPU/p' "$PROJECT/README.md" | sed '$d'
+          } > notes.md
+          gh release create "$TAG" "${{ steps.pkg.outputs.zip }}" --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "Twisted Timestretch for MPC Sample v${{ steps.pkg.outputs.version }} (test)" --notes-file notes.md

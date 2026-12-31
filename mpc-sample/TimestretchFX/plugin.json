@@ -1,0 +1,25 @@
+{
+  "name": "Twisted Timestretch",
+  "manufacturer": "Twisted Genetics",
+  "version": "0.1.0",
+  "format": "vst2",
+  "kind": "effect",
+  "uid": "TGts",
+  "numInputs": 2,
+  "numOutputs": 2,
+  "category": "Effect",
+  "shortName": "Timestretch",
+  "knobs": [
+    { "parameter": 0, "label": "Stretch" },
+    { "parameter": 1, "label": "Cycle" },
+    { "parameter": 2, "label": "Mix" }
+  ],
+  "shiftKnobs": [
+    { "parameter": 3, "label": "Pitch" },
+    { "parameter": 4, "label": "Capture" },
+    { "parameter": 5, "label": "Freeze" }
+  ],
+  "file32": "VST/twisted-timestretch-arm32.so",
+  "file64": "VST/twisted-timestretch-arm64.so",
+  "description": "Live 90s sampler timestretch: captures what you play and stretches it with the Akaizer engine."
+}
