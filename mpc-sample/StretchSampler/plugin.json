@@ -1,7 +1,7 @@
 {
   "name": "Stretch Sampler",
   "manufacturer": "Twisted Genetics",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "format": "vst2",
   "kind": "instrument",
   "uid": "TGss",

@@ -58,9 +58,8 @@ inline std::string shortName(const std::string &n, size_t max = 11) {
 class Browser {
  public:
   // knobs: reads Place, Folder and Sample (0..1). move: sets one of them.
-  Browser(std::function<float(int)> knob, std::function<void(int, float)> move, std::function<bool()> reverse,
-          std::function<void()> also)
-      : knob_(std::move(knob)), move_(std::move(move)), reverse_(std::move(reverse)), also_(std::move(also)) {}
+  Browser(std::function<float(int)> knob, std::function<void(int, float)> move, std::function<bool()> reverse)
+      : knob_(std::move(knob)), move_(std::move(move)), reverse_(std::move(reverse)) {}
   ~Browser() { stop(); }
 
   void begin() {
@@ -90,10 +89,6 @@ class Browser {
     const std::string f = leaf(path_);
     return shortName(f.substr(0, f.size() - 4));
   }
-  // The plugin's data folder on the card, once begin() has found it.
-  std::string dataFolder() const { return dirOf(own_); }
-  std::string sampleName() { std::lock_guard<std::mutex> g(m_); const std::string f = leaf(path_); return f.size() > 4 ? f.substr(0, f.size() - 4) : f; }
-  void redraw() { changed_ = true; }
   // What a project stores: the file's place on the card, not a knob position.
   std::string saved() {
     std::lock_guard<std::mutex> g(m_);
@@ -351,7 +346,6 @@ class Browser {
       if (reverse_() != loadedRev_ && !pending_ && loadedOk()) { pending_ = true; loadAt_ = std::chrono::steady_clock::now(); }
       if (pending_ && std::chrono::steady_clock::now() >= loadAt_) { pending_ = false; load(); }
       sweep();
-      also_();  // the presets
 
       // New files (a fresh resample, say) turn up in the folder by themselves.
       if (++idle >= 200) { idle = 0; refresh(); }
@@ -383,7 +377,6 @@ class Browser {
   std::function<float(int)> knob_;
   std::function<void(int, float)> move_;
   std::function<bool()> reverse_;
-  std::function<void()> also_;
   std::string own_, card_;
 
   std::mutex m_;  // what the screen and project saving read

@@ -16,9 +16,6 @@ CHOOSING A SAMPLE (page 2)
 K1 Place: a folder at the top of the card.  K2 Folder: the folders inside it.  K3 Sample.
 MY WAVS is the plugin's own data/Samples folder; a test break is there already.
 
-YOUR OWN PRESETS (last page)
-Pick a slot, turn Load/Save right to SAVE and leave it until it says SAVED. Left is LOAD.
-
 UPDATE: move your data folder somewhere safe, replace the plugin's folder, put data back.
 REMOVE: delete the folder.
 
