@@ -1,5 +1,7 @@
-// Stretch Sampler for the Akai MPC Sample (MPC SXL): Choppage's live Akai
-// stretch (Source/Engine/AkaiGrains.h) as an instrument. It plays WAVs from anywhere on the card (browser.h)
+// Stretch Sampler for the Akai MPC Sample (MPC SXL): the Akai stretch as an
+// instrument, with two engines. Akaizer (AkaizerLive.h) is the Mac plug-in's,
+// word for word, as in v0.1 and v0.2. Choppage (AkaiGrains.h) is Choppage's
+// live one. It plays WAVs from anywhere on the card (browser.h)
 // and stretches the whole sample as it plays, so Stretch, Cycle and Pitch can be
 // turned while a note sounds.
 //
@@ -14,6 +16,7 @@
 #include "presets.h"
 #include "../../shared/sxl_mod.h"
 
+#include "../../../Source/Engine/AkaizerLive.h"
 #include "../../../Source/Engine/StretchVoice.h"
 
 #include <array>
@@ -37,12 +40,15 @@ enum Params {
   kL1Phase, kL2Phase, kFadeIn,  // LFO EXTRA
   kSlot0,                       // MATRIX 1-6: source, destination, amount
   kMySlot = kSlot0 + 18, kMyStore, kMyName,  // MY PRESETS
+  // v0.5.0
+  kEngine, kLfoCut, kEnvCut,    // QUICK
   kNumParams
 };
 enum { kOneShot, kGate, kLoop };
 enum { kFiltOff, kLP24, kLP12, kBand, kHigh };
 enum { kSrcOff, kSrcL1, kSrcL2, kSrcEnv, kSrcVel, kSrcKey, kSrcWheel, kSrcPress, kSrcRandom };
 enum { kDstOff, kDstCutoff, kDstReso, kDstPitch, kDstVolume, kDstStretch, kDstCycle, kDstStart, kDstL1Rate, kDstL2Rate };
+enum { kAkaizer, kChoppage };
 constexpr int kSlots = 6, kEvery = 16;  // the matrix is worked out every 16 samples
 using browse::kRate;
 constexpr float kFitBeats[] = {0, 1, 2, 4, 8, 16, 32};
@@ -62,7 +68,7 @@ class StretchSampler : public Plugin {
     i.name = "Stretch Sampler";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 's', 's');
-    i.version = 400;
+    i.version = 500;
     i.isInstrument = true;
     i.numInputs = 0;
     i.numOutputs = 2;
@@ -96,7 +102,7 @@ class StretchSampler : public Plugin {
     addParam(floatParam("attack", "Attack", 0, 500, 0, "", 0, 0.5f));
     addParam(floatParam("velocity", "Velocity", 0, 100, 30, "", 0));
     addParam(floatParam("volume", "Volume", 0, 100, 75, "", 0));
-    addParam(choiceParam("filter", "Filter", {"OFF", "LP 24", "LP 12", "BAND", "HIGH"}, 0));
+    addParam(choiceParam("filter", "Filter", {"OFF", "LP 24", "LP 12", "BAND", "HIGH"}, kLP24));
     addParam(logParam("cutoff", "Cutoff", 40, 18000, 18000, "", 0));
     addParam(floatParam("reso", "Reso", 0, 100, 0, "", 0));
     addParam(floatParam("eattack", "E Attack", 0, 4000, 0, "", 0, 0.35f));
@@ -124,6 +130,9 @@ class StretchSampler : public Plugin {
     addParam(choiceParam("mystore", "Load/Save", {"LOAD", "-", "SAVE"}, 1));
     addParam(choiceParam("myname", "Name", {"AUTO", "Break", "Amen", "Think", "Kick", "Snare", "Hats", "Fill", "Vocal", "Ragga", "Bass", "Stab", "Pad",
                                             "FX", "Dark", "Weird", "Tune 1", "Tune 2", "Tune 3", "Tune 4"}, 0));
+    addParam(choiceParam("engine", "Engine", {"Akaizer", "Choppage"}, kAkaizer));
+    addParam(floatParam("lfocut", "LFO Cut", -100, 100, 0, "", 0));
+    addParam(floatParam("envcut", "Env Cut", -100, 100, 0, "", 0));
     l1_.id = 1u; l2_.id = 2u;
     if (numParams() != kNumParams) mpc::log("StretchSampler: parameter count mismatch");
     browser_.begin();
@@ -133,7 +142,7 @@ class StretchSampler : public Plugin {
   }
 
   void reset() override {
-    for (Voice &v : v_) { v.live.reset(); v.key = -1; finish(v); }
+    for (Voice &v : v_) { v.live.reset(); v.old.reset(); v.key = -1; finish(v); }
     vol_ = volume();
     for (sxl::Lfo *l : {&l1_, &l2_}) { l->pos = 0.0; l->seed = 1u; l->out = 0.f; }
     snapLfos_ = true;
@@ -154,6 +163,7 @@ class StretchSampler : public Plugin {
     if (browser_.takeChanged()) requestDisplayUpdate();
     if (ctx.transport.valid && ctx.transport.tempoValid && ctx.transport.bpm > 20) bpm_ = ctx.transport.bpm;
     cycle_ = clamp((int)std::lround(get(kCycle)), 20, 2000);
+    linked_ = akaizer::linkedFrequency(cycle_);
     knobStretch_ = std::lround(get(kStretch));
     semis_ = getInt(kPitch) + get(kFine) * 0.01;
     const float volTo = volume(), volStep = (volTo - vol_) / (float)std::max(1, ctx.numFrames);
@@ -174,15 +184,27 @@ class StretchSampler : public Plugin {
         const double pct = clamp((v.fitBeats > 0 ? v.fitBeats * 60.0 / bpm_ * kRate / (double)v.window * 100.0 : knobStretch_) * v.stretch, 25.0, 2000.0);
         const double st = clamp(semis_ + v.keySemis + v.bend, -36.0, 36.0);
         if (st != v.semis) { v.semis = st; v.rate = std::exp2(st / 12.0); }
+        const int cycle = v.cycle == 1.f ? cycle_ : clamp((int)std::lround((float)cycle_ * v.cycle), 20, 2000);
         float a, b;
-        v.live.next(v.cycle == 1.f ? cycle_ : clamp((int)std::lround((float)cycle_ * v.cycle), 20, 2000), pct * 0.01, v.rate, kRate, v.frames, false, v.loop, a, b);
+        if (v.engine == kAkaizer) {
+          akaizer::Settings s;
+          s.stretchPercent = pct;
+          s.cycleLength = cycle;
+          s.cycleFrequency = cycle == cycle_ ? linked_ : akaizer::linkedFrequency(cycle);
+          int16_t x, y;
+          v.old.next(s, st, kRate, v.loop, x, y);
+          a = (float)x * (1.f / 32768.f);
+          b = (float)y * (1.f / 32768.f);
+        } else {
+          v.live.next(cycle, pct * 0.01, v.rate, kRate, v.frames, false, v.loop, a, b);
+        }
         v.fade = std::min(1.f, v.fade + v.fadeStep);
         filter(v, a, b);
         v.level += v.levelStep;
         const float g = v.gain * v.fade * v.level;
         l += a * g;
         r += b * g;
-        if (!v.live.sounding()) { finish(v); v.key = -1; }
+        if (!v.sounding()) { finish(v); v.key = -1; }
       }
       vol_ += volStep;
       ctx.outputs[0][i] = limit(l * vol_);
@@ -205,6 +227,7 @@ class StretchSampler : public Plugin {
         std::snprintf(b, sizeof(b), "%s%d", names[n % 12], n / 12 - 2);  // 60 = C3
         break;
       }
+      case kLfoCut: case kEnvCut: std::snprintf(b, sizeof(b), n > 0 ? "+%d%%" : "%d%%", n); break;
       case kESustain: case kReso: case kL1Phase: case kL2Phase: std::snprintf(b, sizeof(b), "%d%%", n); break;
       case kEAttack: case kEDecay: case kERelease: case kFadeIn:
         if (n < 1000) std::snprintf(b, sizeof(b), "%d ms", n);
@@ -238,6 +261,11 @@ class StretchSampler : public Plugin {
  private:
   struct Voice {
     akaizer::StretchVoice<int16_t> live;
+    akaizer::LiveStretch old;
+    akaizer::Capture view;
+    int engine = kAkaizer;       // as it was when the note began
+    bool sounding() const { return engine == kAkaizer ? old.sounding() : live.sounding(); }
+    bool playing() const { return engine == kAkaizer ? old.playing() : live.playing(); }
     int key = -1, held = -1;
     bool on = false, loop = false;
     float gain = 1.f, fade = 1.f, fadeStep = 1.f;
@@ -268,6 +296,9 @@ class StretchSampler : public Plugin {
     filter_ = getInt(kFilter);
     cutTo_ = std::log2(get(kCutoff));
     reso_ = get(kReso) * 0.01f;
+    lfoCut_ = get(kLfoCut) * 0.01f;
+    envCut_ = get(kEnvCut) * 0.01f;
+    bool wanted = lfoCut_ != 0.f || envCut_ != 0.f;
     any_ = false;
     for (int i = 0; i < kSlots; ++i) {
       Slot &s = slot_[i];
@@ -275,8 +306,11 @@ class StretchSampler : public Plugin {
       if (s.src == kSrcOff || s.dst == kDstOff) s.amt = 0.f;
       if (s.amt == 0.f) continue;
       any_ = true;
-      if ((s.dst == kDstCutoff || s.dst == kDstReso) && filter_ == kFiltOff) filter_ = kLP24;  // sent to the filter: it is wanted
+      if (s.dst == kDstCutoff || s.dst == kDstReso) wanted = true;
     }
+    if (wanted && filter_ == kFiltOff) filter_ = kLP24;
+    // a low-pass that is wide open does nothing: leave the sound exactly alone
+    if (!wanted && (filter_ == kLP24 || filter_ == kLP12) && get(kCutoff) > 17900.f && reso_ == 0.f) filter_ = kFiltOff;
     const int beats = sxl::inBeats(l1_.run) | sxl::inBeats(l2_.run) << 1;
     if (beats != beats_) { beats_ = beats; requestDisplayUpdate(); }  // Rate reads in beats or Hz
   }
@@ -326,7 +360,12 @@ class StretchSampler : public Plugin {
   }
   void modulate(Voice &v, bool first) {
     if (!first) moveEnv(v);
-    float cut = cut_, reso = reso_, st = 0.f, cy = 0.f, bend = 0.f, vol = 1.f;
+    float cut = cut_;
+    // QUICK: the LFO and the envelope close the filter from where Cutoff is, so
+    // they are heard even with it wide open.
+    if (lfoCut_ != 0.f) cut += 2.5f * (lfoCut_ * l1_.out * fadeIn_ - std::fabs(lfoCut_) * fadeIn_);
+    if (envCut_ != 0.f) cut += 5.f * (envCut_ > 0.f ? envCut_ * (v.env - 1.f) : envCut_ * v.env);
+    float reso = reso_, st = 0.f, cy = 0.f, bend = 0.f, vol = 1.f;
     if (any_)
       for (const Slot &s : slot_) {
         if (s.amt == 0.f) continue;
@@ -373,7 +412,7 @@ class StretchSampler : public Plugin {
   }
 
   // ---- the user's presets: on the browser's thread ----
-  static bool inPreset(int i) { return (i < kPlace || i > kSample) && i < kMySlot; }
+  static bool inPreset(int i) { return (i < kPlace || i > kSample) && (i < kMySlot || i > kMyName); }
   void myPresets() {
     const std::string dir = browser_.dataFolder();
     if (--namesIn_ < 0) {  // now and then: another Stretch Sampler may have saved one
@@ -399,7 +438,7 @@ class StretchSampler : public Plugin {
       tell(1 | zone << 4);
     } else {
       const int n = getInt(kMyName);
-      f.name = n ? param(kMyName).choices[(size_t)n] : browse::shortName(browser_.sampleName(), 11);
+      f.name = n ? param(kMyName).choices[(size_t)n] : browse::shortName(browser_.sampleName()).substr(0, 9);
       if (f.name.empty()) f.name = "Mine";
       f.sample = browser_.saved();
       for (int i = 0; i < numParams(); ++i) if (inPreset(i)) f.values.push_back({param(i).id, get(i)});
@@ -438,14 +477,16 @@ class StretchSampler : public Plugin {
     Voice *pick = nullptr, *old = nullptr;
     for (Voice &v : v_) {
       if (!v.on) { if (!pick) pick = &v; continue; }
-      if (v.live.playing()) { ++held; if (!old || v.age < old->age) old = &v; }
+      if (v.playing()) { ++held; if (!old || v.age < old->age) old = &v; }
     }
     if (held >= kPoly && old) stop(*old);
     if (!pick) { pick = &v_[0]; for (Voice &v : v_) if (v.age < pick->age) pick = &v; }
 
     Voice &v = *pick;
     v.live.reset();
+    v.old.reset();
     finish(v);
+    v.engine = getInt(kEngine);
     v.from = smp;
     smp->users.fetch_add(1, std::memory_order_acq_rel);
     v.frames = total - a;  // grains read past End and fade out, so End never clicks
@@ -481,7 +522,16 @@ class StretchSampler : public Plugin {
       const long long to = clamp(a + (long long)(m * (float)total), 0LL, std::max(0LL, total - 64));
       if (m != 0.f) { a = to; v.window = std::max(64LL, b - a); v.frames = total - a; }
     }
-    v.live.start(smp->data.data() + a * 2, v.window);
+    if (v.engine == kAkaizer) {
+      v.view.view = smp->data.data() + a * 2;
+      v.view.frames = v.frames;
+      v.view.window = v.window;
+      v.view.recording = false;
+      v.old.start(&v.view);
+      v.old.setEnd(v.window);
+    } else {
+      v.live.start(smp->data.data() + a * 2, v.window);
+    }
   }
 
   void finish(Voice &v) {
@@ -489,7 +539,7 @@ class StretchSampler : public Plugin {
     if (v.from) v.from->users.fetch_sub(1, std::memory_order_acq_rel);
     v.from = nullptr;
   }
-  void stop(Voice &v) { v.live.stop(); v.key = -1; v.loop = false; }
+  void stop(Voice &v) { v.live.stop(); v.old.stop(); v.key = -1; v.loop = false; }
 
   void midi(const MidiEvent &e) {
     if (e.isNoteOn()) noteOn(e.note(), e.velocity());
@@ -506,7 +556,7 @@ class StretchSampler : public Plugin {
 
   static constexpr int kPoly = 4;
   std::array<Voice, 8> v_;  // 4 playing, the rest fading out
-  int cycle_ = 800;
+  int cycle_ = 800, linked_ = 51;
   double knobStretch_ = 200, semis_ = 0, bpm_ = 120;
   float vol_ = 0.9f;
   uint32_t clock_ = 0;
@@ -515,6 +565,7 @@ class StretchSampler : public Plugin {
   sxl::Lfo l1_, l2_;
   bool any_ = false, snapLfos_ = true;
   int filter_ = kFiltOff, kind_ = kLP24, sinceMod_ = kEvery, beats_ = -1;
+  float lfoCut_ = 0.f, envCut_ = 0.f;
   float cut_ = 14.1f, cutTo_ = 14.1f, reso_ = 0.f, fadeMs_ = 0.f, fadeIn_ = 1.f, wheel_ = 0.f, pressure_ = 0.f;
 
   presets::RestButton button_;

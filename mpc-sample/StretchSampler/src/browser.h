@@ -48,8 +48,8 @@ inline std::string leaf(const std::string &p) {
   const size_t s = p.find_last_of('/');
   return s == std::string::npos ? p : p.substr(s + 1);
 }
-// 14 characters at most: start and end both kept ("Think Brea..74").
-inline std::string shortName(const std::string &n, size_t max = 14) {
+// 11 characters at most: start and end both kept ("Think B..74").
+inline std::string shortName(const std::string &n, size_t max = 11) {
   std::string a;
   for (unsigned char c : n) a += c >= 32 && c < 127 ? (char)c : '?';
   return a.size() <= max ? a : a.substr(0, max - 4) + ".." + a.substr(a.size() - 2);
@@ -178,7 +178,7 @@ class Browser {
     list(dir, depth < kMaxDepth ? &dirs : nullptr, &wavs);
     for (size_t a = 0; a < wavs.size(); a += kBank) {
       std::string n = leaf(dir);
-      if (wavs.size() > kBank) { const std::string num = " " + std::to_string(a / kBank + 1); n = shortName(n, 14 - num.size()) + num; }
+      if (wavs.size() > kBank) { const std::string num = " " + std::to_string(a / kBank + 1); n = shortName(n, 11 - num.size()) + num; }
       else n = shortName(n);
       out.push_back({n, dir, a, std::min(kBank, wavs.size() - a)});
     }

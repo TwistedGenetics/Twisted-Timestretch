@@ -144,6 +144,7 @@ static void writeWav(const std::string &path, const Buf &b) {
 }
 
 #include "choppage_ref.h"
+#include "../../Source/Engine/Akaizer.h"
 
 static void norm(Synth &s, const char *n, float v) { s.set(n, v); }
 static void stretch(Synth &s, float pct) { s.set("Stretch", logf(pct / 25.f) / logf(80.f)); }
@@ -166,13 +167,24 @@ int main(int argc, char **argv) {
   Buf src(pcm.size()); for (size_t i = 0; i < pcm.size(); ++i) src[i] = pcm[i] / 32768.f;
   double worst = -300;
   for (float st : {50.f, 100.f, 200.f, 500.f}) for (int semi : {0, -5, 7}) {
-    Synth s; stretch(s, st); s.set("Pitch", (semi + 24) / 48.f); s.set("Velocity", 0); s.set("Volume", .4f); s.run(.02);
+    Synth s; s.pick("Engine", "Choppage"); stretch(s, st); s.set("Pitch", (semi + 24) / 48.f); s.set("Velocity", 0); s.set("Volume", .4f); s.run(.02);
     const Buf o = s.run(std::min(8.f, secs * st / 100.f * .9f), {{0, 0x90, 60, 127}});
     const double a = apart(o, choppage(src, 800, st / 100, pow(2, semi / 12.0), o.size() / 2), o.size() / 2, .4f * .4f * 1.6f);
     worst = std::max(worst, a);
     CHECK(a < -80, "stretch %.0f pitch %d: %.1f dB from Choppage", st, semi, a);
   }
   printf("\n1) Against Choppage's own code, 50 to 500 %%: within %.0f dB\n", worst);
+
+  // 1b) The Akaizer engine: the Mac plug-in's own file render, sample for sample.
+  { int bad = 0, n = 0;
+    for (float st : {50.f, 100.f, 200.f, 300.f, 500.f}) for (int cy : {800, 200}) for (int semi : {0, -5, 7}) {
+      Synth s; CHECK(s.text(s.par("Engine")) == "Akaizer", "Akaizer isn't the default"); stretch(s, st); s.set("Cycle", logf(cy / 20.f) / logf(100.f)); s.set("Pitch", (semi + 24) / 48.f); s.set("Velocity", 0); s.set("Volume", .4f); s.run(.02);
+      const Buf o = s.run(std::min(4.f, secs * st / 100.f * .8f), {{0, 0x90, 60, 127}});
+      akaizer::Settings a; a.stretchPercent = st; a.cycleLength = cy; a.cycleFrequency = akaizer::linkedFrequency(cy);
+      const std::vector<int16_t> want = akaizer::render(pcm.data(), pcm.size(), 2, SR, a, semi).samples;
+      const float g = .4f * .4f * 1.6f / 32768.f; for (size_t i = 0; i < o.size() && i < want.size(); ++i, ++n) bad += fabsf(o[i] - want[i] * g) > 2e-6f;
+    }
+    printf("1b) The Akaizer engine against the Mac plug-in's: %d of %d samples differ\n", bad, n); CHECK(bad == 0, "the Akaizer engine isn't the original (%d of %d)", bad, n); }
 
   // 2) Lengths, Fit, play modes.
   { Synth s; stretch(s, 200); const float t = lastSound(s.run(8, {{0, 0x90, 60, 127}, {.1, 0x80, 60, 0}})); printf("2) One shot, 200 %%: %.2f s from %.2f s\n", t, secs); CHECK(fabsf(t - 2 * secs) < .35f, "one shot %.2f s", t); }
@@ -204,8 +216,8 @@ int main(int argc, char **argv) {
   auto shown = [](Synth &s) { return s.text(s.par("Place")) + " / " + s.text(s.par("Folder")) + " / " + s.text(s.par("Sample")); };
   if (!card.empty()) {
     Synth s;
-    CHECK(shown(s) == "MY WAVS / Samples / Test Break 174", "starts at %s", shown(s).c_str());
-    CHECK(s.find("Sample", "Zed Added ..er"), "a file added on the card isn't found");
+    CHECK(shown(s) == "MY WAVS / Samples / Test Br..74", "starts at %s", shown(s).c_str());
+    CHECK(s.find("Sample", "Zed Add..er"), "a file added on the card isn't found");
     CHECK(s.find("Place", "Samples") && s.find("Folder", "Snares"), "folders: %s", shown(s).c_str());
     CHECK(s.text(s.par("Sample")) == "Snare A", "first file: %s", shown(s).c_str());
     CHECK(s.find("Sample", "snare b"), "capital .WAV"); 
@@ -215,7 +227,7 @@ int main(int argc, char **argv) {
     s.find("Folder", "Samples"); s.settle(); CHECK(s.text(s.par("Sample")) == "CAN'T READ", "broken file: %s", shown(s).c_str());
     s.run(8); CHECK(peak(s.run(.3, {{0, 0x90, 60, 127}})) == 0.f, "a broken file makes sound");
     CHECK(s.find("Place", "CARD") && s.text(s.par("Sample")) == "Loose", "loose files: %s", shown(s).c_str());
-    CHECK(s.find("Place", "Tune_[Proj..a]") && s.text(s.par("Sample")) == "Pad 01", "project folder: %s", shown(s).c_str());
+    CHECK(s.find("Place", "Tune_[P..a]") && s.text(s.par("Sample")) == "Pad 01", "project folder: %s", shown(s).c_str());
     CHECK(!s.find("Place", ".hidden"), "hidden folders show");
 
     // A resample that lands in the folder while it is open turns up by itself.
@@ -238,7 +250,7 @@ int main(int argc, char **argv) {
     printf("5) Browsing: %s; reload, missing, broken and new files all handled\n", was.c_str());
 
     // Reverse, and changing sample while the old one sounds.
-    { Synth a; a.run(.02); a.set("Reverse", 1); a.settle(); stretch(a, 100); a.set("Velocity", 0); a.set("Volume", .4f); a.run(.02);
+    { Synth a; a.pick("Engine", "Choppage"); a.run(.02); a.set("Reverse", 1); a.settle(); stretch(a, 100); a.set("Velocity", 0); a.set("Volume", .4f); a.run(.02);
       const Buf o = a.run(1, {{0, 0x90, 60, 127}}); Buf rv(src.size());
       for (size_t i = 0; i < src.size() / 2; ++i) { rv[2 * i] = src[src.size() - 2 - 2 * i]; rv[2 * i + 1] = src[src.size() - 1 - 2 * i]; }
       const double d = apart(o, choppage(rv, 800, 1, 1, o.size() / 2), o.size() / 2, .4f * .4f * 1.6f);
@@ -281,6 +293,10 @@ int main(int argc, char **argv) {
     for (const char *x : {"Cutoff", "Reso", "Pitch", "Volume", "Stretch", "Cycle", "L1 Rate", "L2 Rate"}) { const double d = diff("LFO 2", x, .9f); CHECK(d > -30, "%s does nothing (%.0f dB)", x, d); }
     { const double d = diff("Velocity", "Start", .8f); CHECK(d > -20, "Start does nothing (%.0f dB)", d); }
     { Synth s; s.pick("Source 1", "LFO 1"); s.pick("Dest 1", "Cutoff"); s.set("Amount 1", .2f); s.set("Cutoff", .49f); s.run(.05); Synth q; const float a = rmsDb(s.run(1, {{0, 0x90, 60, 127}}), 0, 1), b = rmsDb(q.run(1, {{0, 0x90, 60, 127}}), 0, 1); CHECK(a < b - 1, "the filter should come on by itself when something is sent to it (%.1f, %.1f)", a, b); }
+    // the knobs that should be heard as soon as they are turned
+    for (const char *k : {"Cutoff", "LFO Cut", "Env Cut"}) for (int dir : {0, 1}) { if (k[0] == 'C' && dir) continue;
+      Synth a, b; b.set(k, k[0] == 'C' ? .5f : (dir ? .9f : .1f)); b.run(.05); const Buf x = a.run(1, {{0, 0x90, 60, 127}}), y = b.run(1, {{0, 0x90, 60, 127}}); double d = 0, r = 0; for (size_t i = 0; i < x.size(); ++i) { d += pow(x[i] - y[i], 2); r += pow(x[i], 2); }
+      CHECK(10 * log10(d / r) > -25, "%s alone does nothing (%.0f dB)", k, 10 * log10(d / r)); }
     // clicks, on a dark tone
     auto clicks = [&](const char *what, std::function<void(Synth &)> f, std::function<void(Synth &, float)> mv, float lim) { Synth s; tone(s, "AB Low"); f(s); s.run(.05); const Buf o = s.run(4, {{0, 0x90, 60, 127}}, 128, [&](float t) { if (mv && t > 1) mv(s, t); }); const float c = db(clickPeak(o, .3f, 3.9f) / std::max(.05f, peak(o))); printf("   %-32s %6.1f dB above 4 kHz\n", what, c); CHECK(c < lim, "%s: %.1f dB", what, c); };
     auto tri = [](float t) { const float p = fmodf(t, 1.f); return p < .5f ? 2 * p : 2 - 2 * p; };
@@ -329,7 +345,7 @@ int main(int argc, char **argv) {
   }
 
   // 6) Text, stereo, CPU.
-  { Synth s; for (int p = 0; p < s.e->numParams; ++p) { CHECK(s.name(p).size() <= 9, "name"); for (int i = 0; i <= 200; ++i) { s.e->setParameter(s.e, p, i / 200.f); if (p >= 3 && p <= 5) { if (i % 10) continue; s.settle(40); } const std::string t = s.text(p); CHECK(!t.empty() && t.size() <= (p >= 3 && p <= 5 ? 14u : (s.name(p) == "My Preset" ? 14u : 8u)), "%s: %s", s.name(p).c_str(), t.c_str()); } } }
+  { Synth s; for (int p = 0; p < s.e->numParams; ++p) { CHECK(s.name(p).size() <= 9, "name"); for (int i = 0; i <= 200; ++i) { s.e->setParameter(s.e, p, i / 200.f); if (p >= 3 && p <= 5) { if (i % 10) continue; s.settle(40); } const std::string t = s.text(p); CHECK(!t.empty() && t.size() <= (p >= 3 && p <= 5 ? 11u : (s.name(p) == "My Preset" ? 14u : 8u)), "%s: %s", s.name(p).c_str(), t.c_str()); } } }
   { Synth s; s.pick("Voices", "POLY"); norm(s, "Key Track", 1); stretch(s, 800); s.run(.02);
     const auto a = std::chrono::steady_clock::now(); s.pick("Source 1", "LFO 1"); s.pick("Dest 1", "Cutoff"); s.set("Amount 1", .7f); s.run(5, {{0, 0x90, 48, 127}, {0, 0x90, 55, 127}, {0, 0x90, 63, 127}, {0, 0x90, 67, 127}});
     printf("6) CPU, 4 notes at different pitches with the filter moving: %.2f %% of real time on this machine\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count() / 5 * 100); }

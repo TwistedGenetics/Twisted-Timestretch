@@ -154,6 +154,9 @@ def texts_of(p, params):
     t = t or ["0.02 Hz", "8 BARS", "-100%"]
     recordable = [q["name"][:6] for q in params if not q["choices"]]
     mine = [f"U16 {c}"[:11] for q in params if q["name"] in ("Name", "Preset") for c in (x[:8] for x in q["choices"])]
+    t += {"Place": ["Tune_[Pr..a]"], "Folder": ["BREAKS KIT1"], "Sample": ["BREAKS KIT1"]}.get(p["name"], [])
+    if p["name"] == "My Preset" and not any(q["name"] == "Preset" for q in params):
+        t += ["32 BREAK KIT"]
     return t + {"Rec": ["6 KNOBS"], "Slot": [f"8 {n}" for n in recordable], "Store": ["LOADED"], "Load/Save": ["LOADED"], "Undo": ["DONE"],
                 "Clear": ["DONE"], "Preset": mine, "My Preset": mine}.get(p["name"], [])
 
