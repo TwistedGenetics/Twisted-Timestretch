@@ -4,6 +4,8 @@ The Mac plug-in's stretch engine as a live **Knob FX** for stock firmware 1.4.0 
 
 **Status: test release. Passes Akai's simulator and validator and our own tests; not yet confirmed on a real MPC Sample.**
 
+There is also an instrument that stretches whole WAVs, for MPC SXL: [Stretch Sampler](../StretchSampler/README.md).
+
 Install steps: [INSTALL.txt](../INSTALL.txt) (also in the zip).
 
 ## Same sound as the Mac plug-in

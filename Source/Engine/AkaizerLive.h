@@ -8,7 +8,10 @@
     16-bit clip, quirks included. Tests check it sample for sample against
     akaizer::render().
 
-    It works because with Stretch >= 100 % the input hop is never longer than
+    A capture can also be a whole loaded sample (view, recording = false); then
+    Stretch may be anything, faster than the original included.
+
+    Live, it works because with Stretch >= 100 % the input hop is never longer than
     the output hop, so grain k only ever needs input that has already arrived.
     (Repitching up reads ahead, so there the start waits a few ms.)
 
@@ -30,6 +33,8 @@ namespace akaizer
     struct Capture
     {
         std::vector<int16_t> data;      // interleaved stereo
+        const int16_t* view = nullptr;  // or audio held elsewhere (a loaded sample)
+        const int16_t* words() const noexcept { return view != nullptr ? view : data.data(); }
         long long frames = 0;           // written so far
         long long window = 0;           // capture length asked for
         bool recording = false;
@@ -103,7 +108,7 @@ namespace akaizer
             const long long last = c.frames - 1;
             if (last < 0) return 0;
             if (ratio == 1.0)
-                return w / kCh > last ? 0 : c.data[(size_t) w];
+                return w / kCh > last ? 0 : c.words()[(size_t) w];
 
             // repitch(): 4-point Hermite, rounded to 16-bit
             const int ch = (int) (w % kCh);
@@ -112,7 +117,7 @@ namespace akaizer
             if (i0 > last) return 0;
             const double t = pos - (double) i0;
             auto at = [&] (long long f) -> double
-            { return (double) c.data[(size_t) (std::clamp<long long> (f, 0, last) * kCh + ch)]; };
+            { return (double) c.words()[(size_t) (std::clamp<long long> (f, 0, last) * kCh + ch)]; };
             const double xm1 = at (i0 - 1), x0 = at (i0), x1 = at (i0 + 1), x2 = at (i0 + 2);
             const double c1 = 0.5 * (x1 - xm1);
             const double c2 = xm1 - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
