@@ -48,8 +48,8 @@ inline std::string leaf(const std::string &p) {
   const size_t s = p.find_last_of('/');
   return s == std::string::npos ? p : p.substr(s + 1);
 }
-// 11 characters at most: start and end both kept ("Think B..74").
-inline std::string shortName(const std::string &n, size_t max = 11) {
+// 14 characters at most: start and end both kept ("Think Brea..74").
+inline std::string shortName(const std::string &n, size_t max = 14) {
   std::string a;
   for (unsigned char c : n) a += c >= 32 && c < 127 ? (char)c : '?';
   return a.size() <= max ? a : a.substr(0, max - 4) + ".." + a.substr(a.size() - 2);
@@ -58,8 +58,9 @@ inline std::string shortName(const std::string &n, size_t max = 11) {
 class Browser {
  public:
   // knobs: reads Place, Folder and Sample (0..1). move: sets one of them.
-  Browser(std::function<float(int)> knob, std::function<void(int, float)> move, std::function<bool()> reverse)
-      : knob_(std::move(knob)), move_(std::move(move)), reverse_(std::move(reverse)) {}
+  Browser(std::function<float(int)> knob, std::function<void(int, float)> move, std::function<bool()> reverse,
+          std::function<void()> also)
+      : knob_(std::move(knob)), move_(std::move(move)), reverse_(std::move(reverse)), also_(std::move(also)) {}
   ~Browser() { stop(); }
 
   void begin() {
@@ -89,6 +90,10 @@ class Browser {
     const std::string f = leaf(path_);
     return shortName(f.substr(0, f.size() - 4));
   }
+  // The plugin's data folder on the card, once begin() has found it.
+  std::string dataFolder() const { return dirOf(own_); }
+  std::string sampleName() { std::lock_guard<std::mutex> g(m_); const std::string f = leaf(path_); return f.size() > 4 ? f.substr(0, f.size() - 4) : f; }
+  void redraw() { changed_ = true; }
   // What a project stores: the file's place on the card, not a knob position.
   std::string saved() {
     std::lock_guard<std::mutex> g(m_);
@@ -173,7 +178,7 @@ class Browser {
     list(dir, depth < kMaxDepth ? &dirs : nullptr, &wavs);
     for (size_t a = 0; a < wavs.size(); a += kBank) {
       std::string n = leaf(dir);
-      if (wavs.size() > kBank) { const std::string num = " " + std::to_string(a / kBank + 1); n = shortName(n, 11 - num.size()) + num; }
+      if (wavs.size() > kBank) { const std::string num = " " + std::to_string(a / kBank + 1); n = shortName(n, 14 - num.size()) + num; }
       else n = shortName(n);
       out.push_back({n, dir, a, std::min(kBank, wavs.size() - a)});
     }
@@ -346,6 +351,7 @@ class Browser {
       if (reverse_() != loadedRev_ && !pending_ && loadedOk()) { pending_ = true; loadAt_ = std::chrono::steady_clock::now(); }
       if (pending_ && std::chrono::steady_clock::now() >= loadAt_) { pending_ = false; load(); }
       sweep();
+      also_();  // the presets
 
       // New files (a fresh resample, say) turn up in the folder by themselves.
       if (++idle >= 200) { idle = 0; refresh(); }
@@ -377,6 +383,7 @@ class Browser {
   std::function<float(int)> knob_;
   std::function<void(int, float)> move_;
   std::function<bool()> reverse_;
+  std::function<void()> also_;
   std::string own_, card_;
 
   std::mutex m_;  // what the screen and project saving read

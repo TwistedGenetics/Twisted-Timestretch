@@ -2,7 +2,7 @@
 
 Choppage's Akai stretch as an instrument for [MPC SXL](https://mpcsxl.com): pick any WAV on the card, play it from the pads, stretch the whole sample. (Akai's stock firmware takes effect plugins only; the [Knob FX version](../TimestretchFX/README.md) runs there.)
 
-**Status: test release. Passes Akai's simulator and our own tests; not yet confirmed on a real MPC Sample.**
+**Status: test release. Passes Akai's simulator and our own tests; this version is not yet confirmed on a real MPC Sample.**
 
 Install steps: [INSTALL.txt](INSTALL.txt) (also in the zip). A test break is included.
 
@@ -16,6 +16,13 @@ Install steps: [INSTALL.txt](INSTALL.txt) (also in the zip). A test break is inc
 | 4 PLAY | Play: ONE SHOT, GATE, LOOP | Voices: MONO, POLY (4) | Fit: OFF, 1 beat to 8 bars |
 | 5 KEYS | Key Track Off / On | Root | Fine |
 | 6 LEVEL | Attack | Velocity | Volume |
+| 7 FILTER | Filter: OFF, LP 24, LP 12, BAND, HIGH | Cutoff | Reso |
+| 8 ENV | E Attack | E Decay | E Sustain |
+| 9 ENV MORE | E Release | E Trig | E Loop |
+| 10 LFO 1, 11 LFO 2 | Shape | Rate | Run |
+| 12 LFO EXTRA | L1 Phase | L2 Phase | Fade In |
+| 13-18 MATRIX 1-6 | Source | Dest | Amount |
+| 19 MY PRESETS | My Preset | Load/Save | Name |
 
 - **Place** is a top-level folder on the card, CARD (loose WAVs at the top), or MY WAVS (the plugin's own `data/Samples`). **Folder** steps through every folder inside it that has WAVs; one with more than 32 is split into banks ("Kicks 1", "Kicks 2"). **Sample** loads as you stop turning.
 - A new WAV saved into the open folder appears within a few seconds, without a restart. It has to be a WAV file on the card: a resample that is only in an unsaved project isn't one yet.
@@ -25,6 +32,25 @@ Install steps: [INSTALL.txt](INSTALL.txt) (also in the zip). A test break is inc
 - **Key Track** off: every pad plays the sample at its own pitch. On: pads play it chromatically around Root (60 = C3).
 - Stretch, Cycle and Pitch can be turned while a note sounds. Sample, the TRIM page and the PLAY page apply from the next note.
 - A project remembers where its sample is on the card, so adding files doesn't change old projects. Don't move or rename a WAV that a project uses.
+
+## LFOs, envelope and matrix
+
+Nothing moves until a MATRIX page has a source, a destination and an amount.
+
+- **Sources**: LFO 1, LFO 2, Env, Velocity, Key, Wheel, Pressure, Random (new for each note).
+- **Destinations**: Cutoff, Reso, Pitch, Volume, Stretch, Cycle, Start (set as the note starts), and the two LFO speeds.
+- **Run**, for each LFO: Free, Trig (restarts with each note) and One Shot run in Hz; Sync (locked to the song), Sync Trg and Sync One run in beats, 8 bars to 1/64 with dotted and triplet times.
+- **E Trig**: Every restarts the envelope with each note; First lets it carry on when notes overlap. **E Loop** repeats attack and decay.
+- Sending something to Cutoff or Reso turns the filter on (LP 24) if it is OFF.
+- With no matrix and the filter OFF, the sound is exactly what it was in v0.3.0.
+
+## Presets
+
+On MY PRESETS pick a slot (1 to 32) and a Name, turn **Load/Save** right to SAVE, and leave it there until it says SAVED. LOAD is to the left. AUTO names it after the sample.
+
+- A preset keeps every setting and where the sample is on the card, not the audio itself.
+- If the sample has gone, all the settings still load and Sample says MISSING. Pick another and it plays with those settings; save again to keep it.
+- Each is a small text file in the plugin's `data` folder on the card. Keep that folder when you update.
 
 ## Same sound as Choppage
 
@@ -41,9 +67,11 @@ Save your project first.
 - [ ] **Screen**: three big controls a page, and K1, K2, K3 move those three.
 - [ ] **Fit**: a 2-bar break, Fit 2 BARS: loops in time at a new tempo.
 - [ ] **Stretch** 50 %, 200 %, 800 %, and turned while playing. Cycle down for the metallic ring.
+- [ ] **LFO**: Source 1 LFO 1, Dest 1 Cutoff, Amount +60 %, L1 Run Sync, 1/8: in time with the song?
+- [ ] **Presets**: save one, restart SXL, load it: same sample, same settings?
 - [ ] **CPU**: POLY, Key Track on, 4 notes held with a pattern playing. (MONO is much lighter.)
 - [ ] **Save and reload** the project: same sample, same settings.
 
 ## CPU
 
-About 0.5 % of real time for four pitched notes on a Cortex-A78. The MPC Sample's processor is much slower; only the hardware test gives the real figure.
+About 0.9 % of real time for four pitched notes with the filter moving on a Cortex-A78. The MPC Sample's processor is much slower; only the hardware test gives the real figure.
