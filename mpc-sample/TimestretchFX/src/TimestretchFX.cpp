@@ -47,18 +47,19 @@ class TimestretchFX : public Plugin {
     i.name = "Twisted Timestretch";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 't', 's');
-    i.version = 100;
+    i.version = 110;
     i.tailSamples = 0;  // unknown: the capture times Stretch, endless with Freeze
     return i;
   }
 
   TimestretchFX() : Plugin(makeInfo()) {
+    // Units are part of the value text (formatValue), so the unit label stays empty.
     // Parameter 0 is nudged by the host on every load: Stretch is only read
     // inside process(), so that is silent.
-    addParam(logParam("stretch", "Stretch", 100.f, 800.f, 200.f, "%", 0));
+    addParam(logParam("stretch", "Stretch", 100.f, 800.f, 200.f, "", 0));
     addParam(logParam("cycle", "Cycle", 20.f, 2000.f, 800.f, "", 0));
-    addParam(floatParam("mix", "Mix", 0.f, 100.f, 100.f, "%", 0));
-    addParam(intParam("pitch", "Pitch", -12, 12, 0, "st"));
+    addParam(floatParam("mix", "Mix", 0.f, 100.f, 100.f, "", 0));
+    addParam(intParam("pitch", "Pitch", -12, 12, 0, ""));
     addParam(choiceParam("capture", "Capture", std::vector<std::string>(kLenNames, kLenNames + kNumLens), 4));
     addParam(boolParam("freeze", "Freeze", false));
     if (numParams() != kNumParams) mpc::log("TimestretchFX: parameter count mismatch");
