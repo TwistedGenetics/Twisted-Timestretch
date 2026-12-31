@@ -27,6 +27,11 @@ jobs:
           repository: inmusic-software/mpc-plugin-builder-sdk
           ref: ${{ env.SDK_COMMIT }}
           path: .deps/mpc-sdk
+      - uses: actions/checkout@v4  # the sound to match: tests compare with Choppage's own code
+        with:
+          repository: TwistedGenetics/Choppage
+          ref: 16ec3b0fbc9223e2972f2319c25228cfef25dc46
+          path: .deps/choppage
 
       - name: Build and validate (Akai's SDK)
         run: |
@@ -50,7 +55,7 @@ jobs:
         run: |
           so=$(sh mpc-sample/test/stage_sxl.sh "${{ steps.pkg.outputs.zip }}" stage)
           for b in 32 128 512; do .deps/mpc-sdk/.sdk-tools/host_sim "$so" test --seconds 6 --block $b --playing; done
-          g++ -std=c++17 -O2 -I.deps/mpc-sdk/framework mpc-sample/test/sampler_test.cpp Source/Engine/Akaizer.cpp -o sampler_test -ldl
+          g++ -std=c++17 -O2 -I.deps/mpc-sdk/framework -I.deps/choppage/choppage-core/include mpc-sample/test/sampler_test.cpp -o sampler_test -ldl
           ./sampler_test "$so" "mpc-sample/$NAME/card/data/Samples/Test Break 174.wav" wavs stage/card
 
       - uses: actions/upload-artifact@v4

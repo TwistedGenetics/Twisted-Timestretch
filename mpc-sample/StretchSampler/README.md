@@ -1,6 +1,6 @@
 # Stretch Sampler for the Akai MPC Sample
 
-The Mac plug-in's timestretch as an instrument for [MPC SXL](https://mpcsxl.com): pick any WAV on the card, play it from the pads, stretch the whole sample. (Akai's stock firmware takes effect plugins only; the [Knob FX version](../TimestretchFX/README.md) runs there.)
+Choppage's Akai stretch as an instrument for [MPC SXL](https://mpcsxl.com): pick any WAV on the card, play it from the pads, stretch the whole sample. (Akai's stock firmware takes effect plugins only; the [Knob FX version](../TimestretchFX/README.md) runs there.)
 
 **Status: test release. Passes Akai's simulator and our own tests; not yet confirmed on a real MPC Sample.**
 
@@ -21,14 +21,14 @@ Install steps: [INSTALL.txt](INSTALL.txt) (also in the zip). A test break is inc
 - A new WAV saved into the open folder appears within a few seconds, without a restart. It has to be a WAV file on the card: a resample that is only in an unsaved project isn't one yet.
 - WAVs up to 40 MB (nearly 4 minutes of 16-bit stereo), 8 to 32 bit, any sample rate. CAN'T READ, TOO BIG and MISSING say what's wrong.
 - **Fit** sets the stretch so the sample lasts that long at the project's tempo (4 beats to the bar). OFF uses the Stretch knob.
-- **Pitch** doesn't change the length, as in the Mac plug-in.
+- **Pitch** doesn't change the length.
 - **Key Track** off: every pad plays the sample at its own pitch. On: pads play it chromatically around Root (60 = C3).
 - Stretch, Cycle and Pitch can be turned while a note sounds. Sample, the TRIM page and the PLAY page apply from the next note.
 - A project remembers where its sample is on the card, so adding files doesn't change old projects. Don't move or rename a WAV that a project uses.
 
-## Same sound as the Mac plug-in
+## Same sound as Choppage
 
-The test compares its output with `Akaizer.cpp` sample for sample, at 50 to 500 % and several pitches: identical. (Files that aren't 44.1 kHz are converted to it when they load.)
+From v0.3.0 it uses Choppage's live Akai grains, like the Knob FX. The test compares it with Choppage's own code at 50 to 500 % and several pitches: within -130 dB. (Files that aren't 44.1 kHz are converted to it when they load.)
 
 ## Test checklist (on the MPC Sample)
 
@@ -46,4 +46,4 @@ Save your project first.
 
 ## CPU
 
-About 0.4 % of real time for one note and 2.2 % for four pitched notes on a Cortex-A78. The MPC Sample's processor is much slower; only the hardware test gives the real figure.
+About 0.5 % of real time for four pitched notes on a Cortex-A78. The MPC Sample's processor is much slower; only the hardware test gives the real figure.

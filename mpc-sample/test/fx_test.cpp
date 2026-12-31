@@ -1,6 +1,6 @@
 // Tests the built timestretch effect through its real VST2 entry point, the way
 // the MPC calls it (in place, 44.1 kHz).   ./fx_test <plugin .so> [outdir]
-// live_exact.cpp checks the stretch itself against the original engine.
+// The stretch itself is checked against Choppage's own code (choppage_ref.h).
 
 #include <dlfcn.h>
 #include <algorithm>
@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "choppage_ref.h"
 #include "mpc_vst2_abi.h"
 
 static const float SR = 44100.f;
@@ -46,7 +47,7 @@ struct Fx {
   void stretch(float pct) { set(Stretch, logf(pct / 100.f) / logf(8.f)); }
   void cycle(float n) { set(Cycle, logf(n / 20.f) / logf(100.f)); }
   void pitch(int st) { set(Pitch, (st + 12) / 24.f); }
-  void capture(int i) { set(Capture, i / 7.f); }
+  void capture(int i) { set(Capture, i / 8.f); }
   std::string text(int p) { char b[64] = {}; e->dispatcher(e, effGetParamDisplay, p, 0, b, 0); return b; }
 };
 
@@ -140,6 +141,36 @@ int main(int argc, char **argv) {
   g_time.timeSigNumerator = g_time.timeSigDenominator = 4;
   g_time.flags = kVstTempoValid | kVstTimeSigValid;
 
+  // 0) The same sound as Choppage, left and right different.
+  {
+    Buf in = silence(2.f);
+    for (size_t i = 0; i < in.size() / 2; ++i) {
+      const float t = (i % 9000) / SR, u = ((i + 4500) % 9000) / SR;
+      in[2 * i] = .7f * (.5f * rnd() + .5f * sinf(1194.f * t)) * expf(-t * 14.f) + .02f * rnd();
+      in[2 * i + 1] = .4f * rnd() * expf(-u * 30.f) + .1f * sinf(6.2831853f * fmodf(330.f * i / SR, 1.f));
+    }
+    in[0] = in[1] = .1f;  // heard from the first sample
+    double worst = -300, worstIn = -300;
+    for (float st : {100.f, 150.f, 200.f, 300.f, 400.f, 800.f}) for (float cy : {100.f, 250.f, 800.f, 1500.f}) for (int pi : {0, -5}) {
+      const double pitch = pow(2, pi / 12.0);
+      Fx fx; fx.stretch(st); fx.cycle(cy); fx.pitch(pi); fx.capture(7); fx.resume();
+      const double a = apart(run(fx, in, 128), choppage(in, (int)cy, st / 100, pitch, in.size() / 2), in.size() / 2);
+      Fx ft; ft.stretch(st); ft.cycle(cy); ft.pitch(pi); ft.capture(8); ft.resume();
+      const double b = apart(run(ft, in, 128), choppage(in, (int)cy, st / 100, pitch, in.size() / 2, true), in.size() / 2);
+      worst = std::max(worst, a); worstIn = std::max(worstIn, b);
+      CHECK(a < -80, "STRETCH %.0f%% cycle %.0f pitch %d: %.1f dB from Choppage", st, cy, pi, a);
+      CHECK(b < -80, "IN TIME %.0f%% cycle %.0f pitch %d: %.1f dB from Choppage", st, cy, pi, b);
+    }
+    printf("\n0) Against Choppage's own code: STRETCH within %.0f dB, IN TIME within %.0f dB\n", worst, worstIn);
+    // hard left stays hard left
+    Buf left = noise(1.f, .5f); for (size_t i = 1; i < left.size(); i += 2) left[i] = 0;
+    for (float st : {150.f, 200.f, 300.f, 400.f}) for (int ca : {4, 6, 8}) {
+      Fx fx; fx.stretch(st); fx.capture(ca); fx.resume(); const Buf o = run(fx, left, 128);
+      float r = 0; for (size_t i = 1; i < o.size(); i += 2) r = std::max(r, fabsf(o[i]));
+      CHECK(r == 0.f, "left leaks into right at %.0f%% (%.3f)", st, r);
+    }
+  }
+
   // 1) How long a 0.5 s sound lasts once stretched (Capture 1 bar at 174 = 1.38 s).
   printf("\n1) A 0.5 s sound, wet only: how long it plays\n");
   for (float st : {100.f, 200.f, 400.f, 800.f}) {
@@ -189,7 +220,7 @@ int main(int argc, char **argv) {
   // 2) Extremes: every corner, loud input, odd block sizes. Bounded, finite.
   float worst = 0;
   for (float st : {100.f, 800.f}) for (float cy : {20.f, 2000.f}) for (int pi : {-12, 0, 12})
-    for (int ca : {0, 5, 6, 7}) for (int fr : {0, 1}) for (int block : {32, 37, 512}) {
+    for (int ca : {0, 5, 6, 7, 8}) for (int fr : {0, 1}) for (int block : {32, 37, 512}) {
       Fx fx; fx.stretch(st); fx.cycle(cy); fx.pitch(pi); fx.capture(ca); fx.set(Freeze, fr); fx.resume();
       Buf in = noise(3.f, 1.5f); append(in, silence(1.f)); append(in, noise(0.3f, 1.f)); append(in, silence(2.f));
       Buf o = run(fx, in, block);
@@ -197,7 +228,7 @@ int main(int argc, char **argv) {
       const float p = peak(o); worst = std::max(worst, p);
       CHECK(p <= 1.001f, "peak %.2f", p);
     }
-  for (double bpm : {0.0, 20.5, 40.0, 60.0, 300.0, 399.0, 5000.0}) for (int ca = 0; ca < 8; ++ca) {
+  for (double bpm : {0.0, 20.5, 40.0, 60.0, 300.0, 399.0, 5000.0}) for (int ca = 0; ca < 9; ++ca) {
     g_time.tempo = bpm;
     Fx fx; fx.capture(ca); fx.stretch(800.f); fx.pitch(12); fx.cycle(2000.f); fx.resume();
     Buf o = run(fx, noise(4.f, 1.f), 128);
@@ -235,7 +266,10 @@ int main(int argc, char **argv) {
       {"Pitch stepped", test(none, [&](Fx &f, float t) { f.pitch((int)(24 * tri(t)) - 12); })},
       {"Mix swept", test(none, [&](Fx &f, float t) { f.set(Mix, tri(t)); })},
       {"Freeze on and off", test(none, [&](Fx &f, float t) { f.set(Freeze, fmodf(t, 1.f) < .5f ? 1.f : 0.f); })},
-      {"Capture changed", test(none, [&](Fx &f, float t) { f.capture((int)(t * 3) % 8); })},
+      {"IN TIME, still", test([](Fx &f) { f.capture(8); }, [](Fx &, float) {})},
+      {"IN TIME, Cycle swept", test([](Fx &f) { f.capture(8); }, [&](Fx &f, float t) { f.cycle(400.f + 1600.f * tri(t)); })},
+      {"IN TIME, Freeze on and off", test([](Fx &f) { f.capture(8); }, [&](Fx &f, float t) { f.set(Freeze, fmodf(t, 1.f) < .5f ? 1.f : 0.f); })},
+      {"Capture changed", test(none, [&](Fx &f, float t) { f.capture((int)(t * 3) % 9); })},
   };
   for (auto &r : rows) { printf("   %-32s %6.1f\n", r.n, r.v); CHECK(r.v < -50.f, "%s: %.1f dB", r.n, r.v); }
 
@@ -250,6 +284,12 @@ int main(int argc, char **argv) {
     CHECK(rmsDb(o, 16.f, 17.f) < -100.f, "freeze doesn't stop");
     fx.set(Freeze, 0); run(fx, noise(1.f, .5f), 128); fx.suspend(); fx.resume();
     CHECK(peak(run(fx, silence(1.f), 128)) == 0.f, "old audio after a restart");
+  }
+
+  {
+    Fx fx; fx.capture(8); fx.resume(); Buf in = noise(2.f, .3f); append(in, silence(8.f));
+    Buf o = run(fx, in, 128, [&](float t) { fx.set(Freeze, t > 1.f && t < 7.f ? 1.f : 0.f); });
+    CHECK(rmsDb(o, 6.f, 7.f) > -25.f && rmsDb(o, 7.5f, 9.f) < -100.f, "Freeze IN TIME: %.1f, then %.1f dB", rmsDb(o, 6.f, 7.f), rmsDb(o, 7.5f, 9.f));
   }
 
   // 6) Mix 0 is exactly dry; the output doesn't depend on the buffer size; NaN in.
@@ -291,7 +331,7 @@ int main(int argc, char **argv) {
     append(in, silence(3.f));
     struct { const char *n; float st, cy; int pi, ca; } d[] = {
         {"200pct_1bar", 200, 800, 0, 4}, {"200pct_quarter", 200, 800, 0, 2}, {"400pct_metallic", 400, 250, 0, 4},
-        {"150pct_down5", 150, 1000, -5, 4}, {"800pct_long", 800, 1500, 0, 3}, {"300pct_each_hit", 300, 800, 0, 6}};
+        {"150pct_down5", 150, 1000, -5, 4}, {"800pct_long", 800, 1500, 0, 3}, {"300pct_each_hit", 300, 800, 0, 6}, {"in_time_300pct", 300, 800, 0, 8}, {"in_time_400pct_metallic", 400, 250, 0, 8}};
     for (auto &x : d) { Fx fx; fx.stretch(x.st); fx.cycle(x.cy); fx.pitch(x.pi); fx.capture(x.ca); fx.resume();
       writeWav(outDir + "/" + x.n + ".wav", run(fx, in, 128)); }
   }

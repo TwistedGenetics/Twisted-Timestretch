@@ -27,11 +27,11 @@ jobs:
           repository: inmusic-software/mpc-plugin-builder-sdk
           ref: ${{ env.SDK_COMMIT }}
           path: .deps/mpc-sdk
-
-      - name: The live engine is identical to the original
-        run: |
-          g++ -std=c++17 -O2 -Wall mpc-sample/test/live_exact.cpp Source/Engine/Akaizer.cpp -o live_exact
-          ./live_exact
+      - uses: actions/checkout@v4  # the sound to match: tests compare with Choppage's own code
+        with:
+          repository: TwistedGenetics/Choppage
+          ref: 16ec3b0fbc9223e2972f2319c25228cfef25dc46
+          path: .deps/choppage
 
       - name: Build and validate (Akai's SDK)
         run: |
@@ -45,7 +45,7 @@ jobs:
 
       - name: Our tests (lengths, extremes, clicks, freeze, levels)
         run: |
-          g++ -std=c++17 -O2 -I.deps/mpc-sdk/framework mpc-sample/test/fx_test.cpp -o fx_test -ldl
+          g++ -std=c++17 -O2 -I.deps/mpc-sdk/framework -I.deps/choppage/choppage-core/include mpc-sample/test/fx_test.cpp -o fx_test -ldl
           mkdir -p wavs
           ./fx_test "$PROJECT/build/$FOLDER/VST/twisted-timestretch-arm64.so" wavs
 

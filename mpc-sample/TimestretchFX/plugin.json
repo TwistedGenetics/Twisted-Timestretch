@@ -1,7 +1,7 @@
 {
   "name": "Twisted Timestretch",
   "manufacturer": "Twisted Genetics",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "format": "vst2",
   "kind": "effect",
   "uid": "TGts",
@@ -21,5 +21,5 @@
   ],
   "file32": "VST/twisted-timestretch-arm32.so",
   "file64": "VST/twisted-timestretch-arm64.so",
-  "description": "Live 90s sampler timestretch: captures what you play and stretches it with the Akaizer engine."
+  "description": "Live 90s sampler timestretch: captures what you play and stretches it with Choppage's Akai grains."
 }

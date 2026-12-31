@@ -138,7 +138,7 @@ static void writeWav(const std::string &path, const Buf &b) {
   fclose(f);
 }
 
-#include "../../Source/Engine/Akaizer.h"
+#include "choppage_ref.h"
 
 static void norm(Synth &s, const char *n, float v) { s.set(n, v); }
 static void stretch(Synth &s, float pct) { s.set("Stretch", logf(pct / 25.f) / logf(80.f)); }
@@ -157,17 +157,17 @@ int main(int argc, char **argv) {
   { FILE *f = fopen(argv[2], "rb"); fseek(f, 44, SEEK_SET); int16_t x; while (fread(&x, 2, 1, f) == 1) pcm.push_back(x); fclose(f); }
   const float secs = pcm.size() / 2 / SR;
 
-  // 1) The same samples as the Mac plug-in's engine, faster and slower.
+  // 1) The same sound as Choppage, faster and slower.
+  Buf src(pcm.size()); for (size_t i = 0; i < pcm.size(); ++i) src[i] = pcm[i] / 32768.f;
+  double worst = -300;
   for (float st : {50.f, 100.f, 200.f, 500.f}) for (int semi : {0, -5, 7}) {
     Synth s; stretch(s, st); s.set("Pitch", (semi + 24) / 48.f); s.set("Velocity", 0); s.set("Volume", .4f); s.run(.02);
     const Buf o = s.run(std::min(8.f, secs * st / 100.f * .9f), {{0, 0x90, 60, 127}});
-    akaizer::Settings a; a.stretchPercent = st; a.cycleLength = 800; a.cycleFrequency = akaizer::linkedFrequency(800);
-    const auto ref = akaizer::render(pcm.data(), pcm.size(), 2, SR, a, semi);
-    const float g = .4f * .4f * 1.6f; long long diff = 0; const size_t n = std::min(o.size(), ref.samples.size());
-    for (size_t i = 0; i < n; ++i) diff += lrintf(o[i] / g * 32768.f) != ref.samples[i];
-    CHECK(diff == 0, "stretch %.0f pitch %d: %lld of %zu samples differ from the Mac engine", st, semi, diff, n);
+    const double a = apart(o, choppage(src, 800, st / 100, pow(2, semi / 12.0), o.size() / 2), o.size() / 2, .4f * .4f * 1.6f);
+    worst = std::max(worst, a);
+    CHECK(a < -80, "stretch %.0f pitch %d: %.1f dB from Choppage", st, semi, a);
   }
-  printf("\n1) Output identical to the Mac engine at 50 to 500 %%, pitch -5 to +7\n");
+  printf("\n1) Against Choppage's own code, 50 to 500 %%: within %.0f dB\n", worst);
 
   // 2) Lengths, Fit, play modes.
   { Synth s; stretch(s, 200); const float t = lastSound(s.run(8, {{0, 0x90, 60, 127}, {.1, 0x80, 60, 0}})); printf("2) One shot, 200 %%: %.2f s from %.2f s\n", t, secs); CHECK(fabsf(t - 2 * secs) < .35f, "one shot %.2f s", t); }
@@ -234,12 +234,10 @@ int main(int argc, char **argv) {
 
     // Reverse, and changing sample while the old one sounds.
     { Synth a; a.run(.02); a.set("Reverse", 1); a.settle(); stretch(a, 100); a.set("Velocity", 0); a.set("Volume", .4f); a.run(.02);
-      const Buf o = a.run(1, {{0, 0x90, 60, 127}}); std::vector<int16_t> rv(pcm.size());
-      for (size_t i = 0; i < pcm.size() / 2; ++i) { rv[2 * i] = pcm[pcm.size() - 2 - 2 * i]; rv[2 * i + 1] = pcm[pcm.size() - 1 - 2 * i]; }
-      akaizer::Settings z; z.stretchPercent = 100; z.cycleLength = 800; z.cycleFrequency = akaizer::linkedFrequency(800);
-      const auto ref = akaizer::render(rv.data(), rv.size(), 2, SR, z, 0); long long d = 0;
-      for (size_t i = 0; i < o.size(); ++i) d += lrintf(o[i] / (.4f * .4f * 1.6f) * 32768.f) != ref.samples[i];
-      CHECK(d == 0, "Reverse: %lld samples differ", d); }
+      const Buf o = a.run(1, {{0, 0x90, 60, 127}}); Buf rv(src.size());
+      for (size_t i = 0; i < src.size() / 2; ++i) { rv[2 * i] = src[src.size() - 2 - 2 * i]; rv[2 * i + 1] = src[src.size() - 1 - 2 * i]; }
+      const double d = apart(o, choppage(rv, 800, 1, 1, o.size() / 2), o.size() / 2, .4f * .4f * 1.6f);
+      CHECK(d < -80, "Reverse: %.1f dB from Choppage", d); }
     { g_rng = 5; Synth a; a.set("Voices", 1); a.find("Place", "Samples"); a.find("Folder", "Many 1"); float pk = 0;
       for (int i = 0; i < 400; ++i) { a.e->setParameter(a.e, a.par(ri(6) ? "Sample" : "Folder"), (rnd() + 1) * .5f); usleep(6000 * ri(5));
         const Buf o = a.run(.02, {{0, ri(4) ? 0x90 : 0x80, 40 + ri(30), 100}}); CHECK(finite(o), "browsing while playing"); pk = std::max(pk, peak(o)); }

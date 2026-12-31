@@ -10,7 +10,7 @@
 #include "mpc_plugin.h"
 #include "dsp/wav.h"
 
-#include "../../../Source/Engine/AkaizerLive.h"
+#include "../../../Source/Engine/Akaizer.h"
 
 #include <algorithm>
 #include <atomic>

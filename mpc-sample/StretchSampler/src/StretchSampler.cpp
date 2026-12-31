@@ -1,5 +1,5 @@
-// Stretch Sampler for the Akai MPC Sample (MPC SXL): the Mac plug-in's stretch
-// engine as an instrument. It plays WAVs from anywhere on the card (browser.h)
+// Stretch Sampler for the Akai MPC Sample (MPC SXL): Choppage's live Akai
+// stretch (Source/Engine/AkaiGrains.h) as an instrument. It plays WAVs from anywhere on the card (browser.h)
 // and stretches the whole sample as it plays, so Stretch, Cycle and Pitch can be
 // turned while a note sounds.
 //
@@ -7,6 +7,8 @@
 // the uid are permanent once projects use them: append new ones at the end.
 
 #include "browser.h"
+
+#include "../../../Source/Engine/StretchVoice.h"
 
 #include <array>
 
@@ -41,7 +43,7 @@ class StretchSampler : public Plugin {
     i.name = "Stretch Sampler";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 's', 's');
-    i.version = 200;
+    i.version = 300;
     i.isInstrument = true;
     i.numInputs = 0;
     i.numOutputs = 2;
@@ -98,8 +100,7 @@ class StretchSampler : public Plugin {
     browser_.tick();
     if (browser_.takeChanged()) requestDisplayUpdate();
     if (ctx.transport.valid && ctx.transport.tempoValid && ctx.transport.bpm > 20) bpm_ = ctx.transport.bpm;
-    set_.cycleLength = clamp((int)std::lround(get(kCycle)), 20, akaizer::LiveStretch::kMaxCycle);
-    set_.cycleFrequency = akaizer::linkedFrequency(set_.cycleLength);
+    cycle_ = clamp((int)std::lround(get(kCycle)), 20, 2000);
     knobStretch_ = std::lround(get(kStretch));
     semis_ = getInt(kPitch) + get(kFine) * 0.01;
     const float volTo = volume(), volStep = (volTo - vol_) / (float)std::max(1, ctx.numFrames);
@@ -110,14 +111,14 @@ class StretchSampler : public Plugin {
       float l = 0, r = 0;
       for (Voice &v : v_) {
         if (!v.on) continue;
-        akaizer::Settings s = set_;
-        s.stretchPercent = v.fitBeats > 0
+        const double pct = v.fitBeats > 0
             ? std::min(2000.0, std::max(25.0, v.fitBeats * 60.0 / bpm_ * kRate / (double)v.window * 100.0)) : knobStretch_;
         const double st = clamp(semis_ + v.keySemis, -36.0, 36.0);
-        int16_t a, b;
-        v.live.next(s, st, kRate, v.loop, a, b);
+        if (st != v.semis) { v.semis = st; v.rate = std::exp2(st / 12.0); }
+        float a, b;
+        v.live.next(cycle_, pct * 0.01, v.rate, kRate, v.frames, false, v.loop, a, b);
         v.fade = std::min(1.f, v.fade + v.fadeStep);
-        const float g = v.gain * v.fade * (1.f / 32768.f);
+        const float g = v.gain * v.fade;
         l += a * g;
         r += b * g;
         if (!v.live.sounding()) { finish(v); v.key = -1; }
@@ -154,14 +155,14 @@ class StretchSampler : public Plugin {
 
  private:
   struct Voice {
-    akaizer::LiveStretch live;
-    std::array<akaizer::Capture, 1> view;
+    akaizer::StretchVoice<int16_t> live;
     int key = -1;
     bool on = false, loop = false;
     float gain = 1.f, fade = 1.f, fadeStep = 1.f;
     double keySemis = 0;
     float fitBeats = 0;
-    long long window = 1;
+    long long window = 1, frames = 0;
+    double semis = 0, rate = 1;
     browse::Loaded *from = nullptr;
     uint32_t age = 0;
   };
@@ -194,11 +195,8 @@ class StretchSampler : public Plugin {
     finish(v);
     v.from = smp;
     smp->users.fetch_add(1, std::memory_order_acq_rel);
-    akaizer::Capture &c = v.view[0];
-    c.view = smp->data.data() + a * 2;
-    c.frames = total - a;  // grains read past End and fade out, so End never clicks
-    c.window = v.window = b - a;
-    c.recording = false;
+    v.frames = total - a;  // grains read past End and fade out, so End never clicks
+    v.window = b - a;
     v.key = key;
     v.on = true;
     v.loop = getInt(kPlay) == kLoop;
@@ -210,8 +208,7 @@ class StretchSampler : public Plugin {
     v.fade = at < 1.f ? 1.f : 0.f;
     v.fadeStep = at < 1.f ? 1.f : 1.f / at;
     v.age = ++clock_;
-    v.live.start(&c);
-    v.live.setEnd(c.window);
+    v.live.start(smp->data.data() + a * 2, v.window);
   }
 
   void finish(Voice &v) {
@@ -233,7 +230,7 @@ class StretchSampler : public Plugin {
 
   static constexpr int kPoly = 4;
   std::array<Voice, 8> v_;  // 4 playing, the rest fading out
-  akaizer::Settings set_;
+  int cycle_ = 800;
   double knobStretch_ = 200, semis_ = 0, bpm_ = 120;
   float vol_ = 0.9f;
   uint32_t clock_ = 0;
