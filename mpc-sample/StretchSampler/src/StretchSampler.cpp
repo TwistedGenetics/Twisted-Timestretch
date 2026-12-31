@@ -1,68 +1,30 @@
 // Stretch Sampler for the Akai MPC Sample (MPC SXL): the Mac plug-in's stretch
-// engine as an instrument. It loads WAVs from the card (data/Samples) and
-// stretches the whole sample as it plays, so Stretch, Cycle and Pitch can be
+// engine as an instrument. It plays WAVs from anywhere on the card (browser.h)
+// and stretches the whole sample as it plays, so Stretch, Cycle and Pitch can be
 // turned while a note sounds.
 //
 // Parameters are in screen order, three to a page (K1 K2 K3). Ids, order and
 // the uid are permanent once projects use them: append new ones at the end.
 
-#include "mpc_plugin.h"
-#include "dsp/wav.h"
+#include "browser.h"
 
-#include "../../../Source/Engine/AkaizerLive.h"
-
-#include <algorithm>
 #include <array>
-#include <memory>
-#include <thread>
-
-#include <dirent.h>
-#include <stdlib.h>
-#include <sys/stat.h>
 
 using namespace mpc;
 
 namespace {
 enum Params {
   kStretch, kCycle, kPitch,     // STRETCH
-  kSample, kStart, kEnd,        // SAMPLE
+  kPlace, kFolder, kSample,     // SAMPLE
+  kStart, kEnd, kReverse,       // TRIM
   kPlay, kVoicing, kFit,        // PLAY
   kKeyTrack, kRoot, kFine,      // KEYS
   kAttack, kVelocity, kVolume,  // LEVEL
   kNumParams
 };
 enum { kOneShot, kGate, kLoop };
-constexpr double kRate = 44100.0;  // the MPC's fixed rate
-constexpr int kMaxFiles = 64;
-constexpr size_t kMaxWords = 32u * 1024 * 1024;  // 64 MB: about 6 minutes of stereo
+using browse::kRate;
 constexpr float kFitBeats[] = {0, 1, 2, 4, 8, 16, 32};
-
-std::string dirOf(const std::string &p) {
-  const size_t s = p.find_last_of('/');
-  return s == std::string::npos ? "." : p.substr(0, s);
-}
-
-// SXL runs the plugin from a folder in RAM where each file is a link to the
-// card. README.txt's link leads to the real folder, so files added to the card
-// are found too.
-std::string sampleFolder() {
-  const std::string lib = mpc::detail::libraryPath();
-  std::string base = dirOf(lib);
-  struct stat st;
-  if (stat((base + "/data/Samples").c_str(), &st) != 0) base = dirOf(base);  // (VST/ in Akai's layout)
-  std::string dir = base + "/data/Samples";
-  if (char *real = realpath((dir + "/README.txt").c_str(), nullptr)) {
-    dir = dirOf(real);
-    free(real);
-  }
-  return dir;
-}
-
-struct Sample {
-  std::string file, name;
-  std::vector<int16_t> data;  // interleaved stereo
-  std::atomic<int> state{0};  // 0 loading, 1 ready, 2 unusable
-};
 
 float limit(float x) {
   const float a = std::fabs(x);
@@ -79,23 +41,30 @@ class StretchSampler : public Plugin {
     i.name = "Stretch Sampler";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 's', 's');
-    i.version = 100;
+    i.version = 200;
     i.isInstrument = true;
     i.numInputs = 0;
     i.numOutputs = 2;
     return i;
   }
 
-  StretchSampler() : Plugin(makeInfo()) {
-    scan();
+  StretchSampler()
+      : Plugin(makeInfo()),
+        browser_([this](int k) { return getNormalised(kPlace + k); },
+                 [this](int k, float v) { setNormalised(kPlace + k, v); }, [this] { return getBool(kReverse); }) {
     // Stretch is parameter 0, which the host nudges on every load: it is only
     // read inside process(), so that is silent. Units are part of the value text.
     addParam(logParam("stretch", "Stretch", 25, 2000, 200, "", 0));
     addParam(logParam("cycle", "Cycle", 20, 2000, 800, "", 0));
     addParam(intParam("pitch", "Pitch", -24, 24, 0));
-    addParam(intParam("sample", "Sample", 0, std::max(1, numFiles_ - 1), 0));
+    // Positions in lists that change with the card: the browser reads and moves
+    // them, and a project stores the file's path instead (saveExtraState).
+    addParam(floatParam("place", "Place", 0, 1, 0, "", 4));
+    addParam(floatParam("folder", "Folder", 0, 1, 0, "", 4));
+    addParam(floatParam("wav", "Sample", 0, 1, 0, "", 4));
     addParam(floatParam("start", "Start", 0, 100, 0, "", 0));
     addParam(floatParam("end", "End", 0, 100, 100, "", 0));
+    addParam(boolParam("reverse", "Reverse", false));
     addParam(choiceParam("play", "Play", {"ONE SHOT", "GATE", "LOOP"}, kOneShot));
     addParam(choiceParam("voicing", "Voices", {"MONO", "POLY"}, 0));
     addParam(choiceParam("fit", "Fit", {"OFF", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS", "4 BARS", "8 BARS"}, 0));
@@ -106,30 +75,28 @@ class StretchSampler : public Plugin {
     addParam(floatParam("velocity", "Velocity", 0, 100, 30, "", 0));
     addParam(floatParam("volume", "Volume", 0, 100, 75, "", 0));
     if (numParams() != kNumParams) mpc::log("StretchSampler: parameter count mismatch");
-    loader_ = std::thread([this] { loadAll(); });
+    browser_.begin();
   }
   ~StretchSampler() override {
-    quit_ = true;
-    if (loader_.joinable()) loader_.join();
+    browser_.stop();
   }
 
   void reset() override {
-    for (Voice &v : v_) { v.live.reset(); v.key = -1; v.on = false; }
+    for (Voice &v : v_) { v.live.reset(); v.key = -1; finish(v); }
     vol_ = volume();
   }
 
-  // The project remembers the sample by its file name, so adding files to the
-  // folder doesn't change what a project plays.
+  // The project remembers the sample by where it is on the card, so adding
+  // files doesn't change what a project plays.
   void saveExtraState(std::vector<uint8_t> &out) override {
-    const int i = getInt(kSample);
-    if (i < numFiles_) out.assign(files_[i].file.begin(), files_[i].file.end());
+    const std::string p = browser_.saved();
+    out.assign(p.begin(), p.end());
   }
-  void loadExtraState(const uint8_t *d, size_t n) override {
-    const std::string want((const char *)d, n);
-    for (int i = 0; i < numFiles_; ++i) if (files_[i].file == want) { set(kSample, (float)i); return; }
-  }
+  void loadExtraState(const uint8_t *d, size_t n) override { browser_.restore(std::string((const char *)d, n)); }
 
   void process(ProcessContext &ctx) override {
+    browser_.tick();
+    if (browser_.takeChanged()) requestDisplayUpdate();
     if (ctx.transport.valid && ctx.transport.tempoValid && ctx.transport.bpm > 20) bpm_ = ctx.transport.bpm;
     set_.cycleLength = clamp((int)std::lround(get(kCycle)), 20, akaizer::LiveStretch::kMaxCycle);
     set_.cycleFrequency = akaizer::linkedFrequency(set_.cycleLength);
@@ -153,7 +120,7 @@ class StretchSampler : public Plugin {
         const float g = v.gain * v.fade * (1.f / 32768.f);
         l += a * g;
         r += b * g;
-        if (!v.live.sounding()) { v.on = false; v.key = -1; }
+        if (!v.live.sounding()) { finish(v); v.key = -1; }
       }
       vol_ += volStep;
       ctx.outputs[0][i] = limit(l * vol_);
@@ -176,10 +143,9 @@ class StretchSampler : public Plugin {
         std::snprintf(b, sizeof(b), "%s%d", names[n % 12], n / 12 - 2);  // 60 = C3
         break;
       }
-      case kSample:
-        if (n >= numFiles_) std::snprintf(b, sizeof(b), numFiles_ ? "-" : "NO WAVS");
-        else std::snprintf(b, sizeof(b), "%s", files_[n].state == 2 ? "CAN'T LOAD" : files_[n].name.c_str());
-        break;
+      case kPlace: out = browser_.placeText(); return true;
+      case kFolder: out = browser_.folderText(); return true;
+      case kSample: out = browser_.sampleText(); return true;
       default: return false;
     }
     out = b;
@@ -196,16 +162,16 @@ class StretchSampler : public Plugin {
     double keySemis = 0;
     float fitBeats = 0;
     long long window = 1;
+    browse::Loaded *from = nullptr;
     uint32_t age = 0;
   };
 
   float volume() const { const float x = get(kVolume) * 0.01f; return x * x * 1.6f; }
 
   void noteOn(int key, int vel) {
-    const int si = getInt(kSample);
-    if (si >= numFiles_ || files_[si].state != 1) return;
-    const Sample &smp = files_[si];
-    const auto total = (long long)(smp.data.size() / 2);
+    browse::Loaded *smp = browser_.sample();
+    if (!smp) return;
+    const auto total = (long long)(smp->data.size() / 2);
     long long a = (long long)(get(kStart) * 0.01 * (double)total), b = (long long)(get(kEnd) * 0.01 * (double)total);
     if (b < a) std::swap(a, b);
     a = std::min(a, std::max(0LL, total - 64));
@@ -225,8 +191,11 @@ class StretchSampler : public Plugin {
 
     Voice &v = *pick;
     v.live.reset();
+    finish(v);
+    v.from = smp;
+    smp->users.fetch_add(1, std::memory_order_acq_rel);
     akaizer::Capture &c = v.view[0];
-    c.view = smp.data.data() + a * 2;
+    c.view = smp->data.data() + a * 2;
     c.frames = total - a;  // grains read past End and fade out, so End never clicks
     c.window = v.window = b - a;
     c.recording = false;
@@ -245,6 +214,11 @@ class StretchSampler : public Plugin {
     v.live.setEnd(c.window);
   }
 
+  void finish(Voice &v) {
+    v.on = false;
+    if (v.from) v.from->users.fetch_sub(1, std::memory_order_acq_rel);
+    v.from = nullptr;
+  }
   void stop(Voice &v) { v.live.stop(); v.key = -1; v.loop = false; }
 
   void midi(const MidiEvent &e) {
@@ -257,63 +231,13 @@ class StretchSampler : public Plugin {
     }
   }
 
-  void scan() {
-    dir_ = sampleFolder();
-    std::vector<std::string> f;
-    if (DIR *d = opendir(dir_.c_str())) {
-      while (const dirent *e = readdir(d)) {
-        std::string n = e->d_name;
-        if (n.size() < 5 || n[0] == '.') continue;
-        std::string x = n.substr(n.size() - 4);
-        std::transform(x.begin(), x.end(), x.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-        if (x == ".wav") f.push_back(n);
-      }
-      closedir(d);
-    }
-    std::sort(f.begin(), f.end());
-    numFiles_ = std::min((int)f.size(), kMaxFiles);
-    for (int i = 0; i < numFiles_; ++i) {
-      files_[i].file = f[(size_t)i];
-      std::string n = f[(size_t)i].substr(0, f[(size_t)i].size() - 4);
-      if (n.size() > 11) n = n.substr(0, 7) + ".." + n.substr(n.size() - 2);  // "Think B..74"
-      files_[i].name = n;
-    }
-  }
-
-  // On its own thread: the plugin opens at once and samples appear as they load.
-  void loadAll() {
-    size_t used = 0;
-    for (int i = 0; i < numFiles_ && !quit_; ++i) {
-      Sample &s = files_[i];
-      const std::string path = dir_ + "/" + s.file;
-      struct stat st;
-      dsp::WavData w;
-      if (stat(path.c_str(), &st) != 0 || (size_t)st.st_size > kMaxWords * 4 || !dsp::loadWav(path, w)) { s.state = 2; continue; }
-      const size_t n = w.numFrames();
-      std::vector<int16_t> d(n * 2);
-      const std::vector<float> &L = w.channels[0], &R = w.channels[w.numChannels() > 1 ? 1 : 0];
-      auto word = [](float x) { return (int16_t)std::lrintf(std::max(-32768.f, std::min(32767.f, x * 32768.f))); };
-      for (size_t k = 0; k < n; ++k) { d[k * 2] = word(L[k]); d[k * 2 + 1] = word(R[k]); }
-      if (std::fabs(w.sampleRate - kRate) > 1.0)
-        d = akaizer::repitch(d.data(), d.size(), 2, 12.0 * std::log2(w.sampleRate / kRate));
-      if (d.size() < 256 || used + d.size() > kMaxWords) { s.state = 2; continue; }
-      used += d.size();
-      s.data = std::move(d);
-      s.state = 1;
-    }
-  }
-
   static constexpr int kPoly = 4;
   std::array<Voice, 8> v_;  // 4 playing, the rest fading out
-  std::array<Sample, kMaxFiles> files_;
-  int numFiles_ = 0;
-  std::string dir_;
-  std::thread loader_;
-  std::atomic<bool> quit_{false};
   akaizer::Settings set_;
   double knobStretch_ = 200, semis_ = 0, bpm_ = 120;
   float vol_ = 0.9f;
   uint32_t clock_ = 0;
+  browse::Browser browser_;  // last: its thread stops before anything it uses goes
 };
 
 MPC_PLUGIN_ENTRY(StretchSampler)

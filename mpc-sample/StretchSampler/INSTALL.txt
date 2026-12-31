@@ -9,9 +9,12 @@ INSTALL
    into  SXL/VST2 Plugins  on the card. Make the "VST2 Plugins" folder if it isn't there.
    plugin.json must end up at:
        SXL/VST2 Plugins/Twisted Genetics - VST - Stretch Sampler/plugin.json
-3. Put your WAVs in its  data/Samples  folder. (A test break is there already.)
-4. Eject the card safely, start SXL, and choose Stretch Sampler in the instrument selector of a track.
+3. Eject the card safely, start SXL, and choose Stretch Sampler in the instrument selector of a track.
 Hold CHOP and press B1 to switch between the drawn screen and the plain list of controls.
+
+CHOOSING A SAMPLE (page 2)
+K1 Place: a folder at the top of the card.  K2 Folder: the folders inside it.  K3 Sample.
+MY WAVS is the plugin's own data/Samples folder; a test break is there already.
 
 UPDATE: move your data folder somewhere safe, replace the plugin's folder, put data back.
 REMOVE: delete the folder.

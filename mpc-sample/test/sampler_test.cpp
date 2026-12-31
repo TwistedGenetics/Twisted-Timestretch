@@ -1,5 +1,5 @@
 // Tests the Stretch Sampler through its VST2 entry point, from a folder laid out as
-// SXL lays it out.  ./sampler_test <plugin .so> <Test Break 174.wav> [outdir]
+// SXL lays it out.  ./sampler_test <plugin .so> <Test Break 174.wav> [outdir] [card folder]
 
 #include <dlfcn.h>
 #include <algorithm>
@@ -39,13 +39,19 @@ struct Synth {
     e->dispatcher(e, effSetBlockSize, 0, 512, nullptr, 0);
     e->dispatcher(e, effSetProgram, 0, 0, nullptr, 0);
     resume();
-    for (int i = 0; i < 100 && text(3) != "Test Br..74"; ++i) usleep(10000);
-    usleep(150000);  // samples load on their own thread
-    run(.02);
+    settle();
   }
   ~Synth() { e->dispatcher(e, effClose, 0, 0, nullptr, 0); }
   void resume() { e->dispatcher(e, effMainsChanged, 0, 1, nullptr, 0); }
   void suspend() { e->dispatcher(e, effMainsChanged, 0, 0, nullptr, 0); }
+  // The browser and loader work in real time on their own thread.
+  void settle(int ms = 260) { for (int i = 0; i < ms / 10; ++i) { usleep(10000); run(.003); } }
+  // Turn a knob through its range until it shows t.
+  bool find(const char *n, const char *t) {
+    const int p = par(n);
+    for (int i = 0; i < 40; ++i) { e->setParameter(e, p, (i + .5f) / 40.f); settle(60); if (text(p) == t) { settle(); return true; } }
+    return false;
+  }
   std::string name(int p) { char b[64] = {}; e->dispatcher(e, effGetParamName, p, 0, b, 0); return b; }
   std::string text(int p) { char b[64] = {}; e->dispatcher(e, effGetParamDisplay, p, 0, b, 0); return b; }
   int par(const char *n) { for (int i = 0; i < e->numParams; ++i) if (name(i) == n) return i; return -1; }
@@ -187,15 +193,61 @@ int main(int argc, char **argv) {
     CHECK(finite(o) && peak(o) <= .971f, "random: peak %.2f", peak(o));
   }
 
-  // 5) A project finds its sample by name; an edited sound comes back.
-  { Synth s; const int p = s.par("Sample"); s.e->setParameter(s.e, p, 1.f); stretch(s, 333); s.run(.05); const std::string name = s.text(p);
-    void *c = nullptr; const VstIntPtr n = s.e->dispatcher(s.e, effGetChunk, 0, 0, &c, 0); std::vector<char> keep((char *)c, (char *)c + n);
-    Synth q; q.e->dispatcher(q.e, effSetChunk, 0, n, keep.data(), 0); q.run(.05);
-    for (int i = 0; i < s.e->numParams; ++i) CHECK(s.text(i) == q.text(i), "reload: %s %s / %s", s.name(i).c_str(), s.text(i).c_str(), q.text(i).c_str());
-    printf("5) Project reload keeps \"%s\"\n", name.c_str()); }
+  // 5) Browsing the card.
+  const std::string card = argc > 4 ? argv[4] : "";
+  auto save = [](Synth &s) { void *c = nullptr; const VstIntPtr n = s.e->dispatcher(s.e, effGetChunk, 0, 0, &c, 0); return std::vector<char>((char *)c, (char *)c + n); };
+  auto shown = [](Synth &s) { return s.text(s.par("Place")) + " / " + s.text(s.par("Folder")) + " / " + s.text(s.par("Sample")); };
+  if (!card.empty()) {
+    Synth s;
+    CHECK(shown(s) == "MY WAVS / Samples / Test Br..74", "starts at %s", shown(s).c_str());
+    CHECK(s.find("Sample", "Zed Add..er"), "a file added on the card isn't found");
+    CHECK(s.find("Place", "Samples") && s.find("Folder", "Snares"), "folders: %s", shown(s).c_str());
+    CHECK(s.text(s.par("Sample")) == "Snare A", "first file: %s", shown(s).c_str());
+    CHECK(s.find("Sample", "snare b"), "capital .WAV"); 
+    CHECK(peak(s.run(.3, {{0, 0x90, 60, 127}})) > .05f, "a browsed sample is silent");
+    CHECK(s.find("Folder", "Many 3"), "banks of 32: %s", shown(s).c_str());
+    CHECK(s.text(s.par("Sample")) == "Hit 74" && s.find("Sample", "Hit 79"), "bank 3: %s", shown(s).c_str());
+    s.find("Folder", "Samples"); s.settle(); CHECK(s.text(s.par("Sample")) == "CAN'T READ", "broken file: %s", shown(s).c_str());
+    s.run(8); CHECK(peak(s.run(.3, {{0, 0x90, 60, 127}})) == 0.f, "a broken file makes sound");
+    CHECK(s.find("Place", "CARD") && s.text(s.par("Sample")) == "Loose", "loose files: %s", shown(s).c_str());
+    CHECK(s.find("Place", "Tune_[P..a]") && s.text(s.par("Sample")) == "Pad 01", "project folder: %s", shown(s).c_str());
+    CHECK(!s.find("Place", ".hidden"), "hidden folders show");
+
+    // A resample that lands in the folder while it is open turns up by itself.
+    s.find("Place", "Samples"); s.find("Folder", "Snares");
+    CHECK(system(("cp '" + card + "/Loose.wav' '" + card + "/Samples/Drums/Snares/Resample.wav'").c_str()) == 0, "cp");
+    s.settle(3600);
+    CHECK(s.text(s.par("Sample")) == "Snare A", "a new file changed the choice: %s", shown(s).c_str());
+    CHECK(s.find("Sample", "Resample"), "a new file doesn't turn up");
+
+    // Projects remember the file, wherever it is.
+    stretch(s, 333); s.run(.05); const std::vector<char> keep = save(s); const std::string was = shown(s);
+    { Synth q; q.e->dispatcher(q.e, effSetChunk, 0, (VstIntPtr)keep.size(), (void *)keep.data(), 0); q.settle();
+      CHECK(shown(q) == was && q.text(0) == "333%", "reload: %s, was %s", shown(q).c_str(), was.c_str());
+      CHECK(peak(q.run(.3, {{0, 0x90, 60, 127}})) > .05f, "reloaded project is silent"); }
+    remove((card + "/Samples/Drums/Snares/Resample.wav").c_str());
+    { Synth q; q.e->dispatcher(q.e, effSetChunk, 0, (VstIntPtr)keep.size(), (void *)keep.data(), 0); q.settle();
+      CHECK(q.text(q.par("Sample")) == "MISSING", "missing file: %s", shown(q).c_str());
+      const std::vector<char> again = save(q);
+      CHECK(std::string(again.begin(), again.end()).find("/Samples/Drums/Snares/Resample.wav") != std::string::npos, "a missing file is forgotten"); }
+    printf("5) Browsing: %s; reload, missing, broken and new files all handled\n", was.c_str());
+
+    // Reverse, and changing sample while the old one sounds.
+    { Synth a; a.run(.02); a.set("Reverse", 1); a.settle(); stretch(a, 100); a.set("Velocity", 0); a.set("Volume", .4f); a.run(.02);
+      const Buf o = a.run(1, {{0, 0x90, 60, 127}}); std::vector<int16_t> rv(pcm.size());
+      for (size_t i = 0; i < pcm.size() / 2; ++i) { rv[2 * i] = pcm[pcm.size() - 2 - 2 * i]; rv[2 * i + 1] = pcm[pcm.size() - 1 - 2 * i]; }
+      akaizer::Settings z; z.stretchPercent = 100; z.cycleLength = 800; z.cycleFrequency = akaizer::linkedFrequency(800);
+      const auto ref = akaizer::render(rv.data(), rv.size(), 2, SR, z, 0); long long d = 0;
+      for (size_t i = 0; i < o.size(); ++i) d += lrintf(o[i] / (.4f * .4f * 1.6f) * 32768.f) != ref.samples[i];
+      CHECK(d == 0, "Reverse: %lld samples differ", d); }
+    { g_rng = 5; Synth a; a.set("Voices", 1); a.find("Place", "Samples"); a.find("Folder", "Many 1"); float pk = 0;
+      for (int i = 0; i < 400; ++i) { a.e->setParameter(a.e, a.par(ri(6) ? "Sample" : "Folder"), (rnd() + 1) * .5f); usleep(6000 * ri(5));
+        const Buf o = a.run(.02, {{0, ri(4) ? 0x90 : 0x80, 40 + ri(30), 100}}); CHECK(finite(o), "browsing while playing"); pk = std::max(pk, peak(o)); }
+      CHECK(pk > .05f && pk <= .971f, "browsing while playing: peak %.2f", pk); }
+  }
 
   // 6) Text, stereo, CPU.
-  { Synth s; for (int p = 0; p < s.e->numParams; ++p) { CHECK(s.name(p).size() <= 9, "name"); for (int i = 0; i <= 200; ++i) { s.e->setParameter(s.e, p, i / 200.f); const std::string t = s.text(p); CHECK(!t.empty() && t.size() <= (p == 3 ? 11u : 8u), "%s: %s", s.name(p).c_str(), t.c_str()); } } }
+  { Synth s; for (int p = 0; p < s.e->numParams; ++p) { CHECK(s.name(p).size() <= 9, "name"); for (int i = 0; i <= 200; ++i) { s.e->setParameter(s.e, p, i / 200.f); if (p >= 3 && p <= 5) { if (i % 10) continue; s.settle(40); } const std::string t = s.text(p); CHECK(!t.empty() && t.size() <= (p >= 3 && p <= 5 ? 11u : 8u), "%s: %s", s.name(p).c_str(), t.c_str()); } } }
   { Synth s; s.pick("Voices", "POLY"); norm(s, "Key Track", 1); stretch(s, 800); s.run(.02);
     const auto a = std::chrono::steady_clock::now(); s.run(5, {{0, 0x90, 48, 127}, {0, 0x90, 55, 127}, {0, 0x90, 63, 127}, {0, 0x90, 67, 127}});
     printf("6) CPU, 4 notes at different pitches: %.2f %% of real time on this machine\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count() / 5 * 100); }
