@@ -58,7 +58,7 @@ class StretchSampler : public Plugin {
     i.name = "Stretch Sampler";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 's', 's');
-    i.version = 800;
+    i.version = 801;
     i.isInstrument = true;
     i.numInputs = 0;
     i.numOutputs = 2;
