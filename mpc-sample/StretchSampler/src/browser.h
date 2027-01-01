@@ -94,6 +94,20 @@ class Browser {
   std::string dataFolder() const { return dirOf(own_); }
   std::string sampleName() { std::lock_guard<std::mutex> g(m_); const std::string f = leaf(path_); return f.size() > 4 ? f.substr(0, f.size() - 4) : f; }
   void redraw() { changed_ = true; }
+  // Where recordings go: a folder of their own at the top of the card, where every plugin sees them.
+  std::string newFolder() const {
+    const std::string f = card_.empty() ? own_ + "/Resamples" : card_ + "/RESAMPLES";
+    mkdir(f.c_str(), 0777);
+    return f;
+  }
+  int nextNumber(const std::string &folder) const {  // "R07 Think 174.wav" is there: 8
+    std::vector<std::string> w;
+    list(folder, nullptr, &w);
+    int n = 0;
+    for (const std::string &x : w) if (x[0] == 'R') n = std::max(n, std::atoi(x.c_str() + 1));
+    return std::min(n, 9998) + 1;
+  }
+  void open(const std::string &path) { restore(relative(path)); }
   // What a project stores: the file's place on the card, not a knob position.
   std::string saved() {
     std::lock_guard<std::mutex> g(m_);
@@ -361,8 +375,22 @@ class Browser {
   bool hasWant() { std::lock_guard<std::mutex> g(m_); return !want_.empty(); }
   bool loadedOk() { return current_.load() != nullptr; }
 
+  // A folder made on the card since (RESAMPLES, say) turns up in Place.
+  void lookAgain() {
+    std::string at;
+    size_t was, n;
+    { std::lock_guard<std::mutex> g(m_); was = places_.size(); if (place_ < was) at = places_[place_].path; }
+    scanPlaces();
+    { std::lock_guard<std::mutex> g(m_);
+      n = places_.size();
+      if (n == was) return;
+      for (size_t i = 0; i < n; ++i) if (places_[i].path == at) place_ = i; }
+    setKnob(0, middle(place_, n));
+    changed_ = true;
+  }
   void refresh() {
     if (pending_) return;
+    lookAgain();
     std::string p;
     size_t nf;
     { std::lock_guard<std::mutex> g(m_); p = path_; nf = folders_.size(); }

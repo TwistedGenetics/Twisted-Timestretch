@@ -10,6 +10,7 @@
 #include "dsp/svf.h"
 #include "browser.h"
 #include "presets.h"
+#include "recorder.h"
 #include "../../shared/sxl_mod.h"
 
 #include "../../../Source/Engine/StretchVoice.h"
@@ -34,6 +35,7 @@ enum Params {
   kL2Shape, kL2Rate, kL2Run,    // LFO 2
   kL2Str, kL2Cyc, kL2Pit,       // LFO 2 AMT
   kMySlot, kMyStore, kMyName,   // MY PRESETS (v0.8.0)
+  kRecLength, kRecord, kThen,   // RESAMPLE (v0.9.0)
   kNumParams
 };
 enum { kOneShot, kGate, kLoop };
@@ -58,7 +60,7 @@ class StretchSampler : public Plugin {
     i.name = "Stretch Sampler";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 's', 's');
-    i.version = 801;
+    i.version = 900;
     i.isInstrument = true;
     i.numInputs = 0;
     i.numOutputs = 2;
@@ -69,7 +71,7 @@ class StretchSampler : public Plugin {
       : Plugin(makeInfo()),
         browser_([this](int k) { return getNormalised(kPlace + k); },
                  [this](int k, float v) { setNormalised(kPlace + k, v); }, [this] { return getBool(kReverse); },
-                 [this] { myPresets(); }) {
+                 [this] { myPresets(); record(); }) {
     // Stretch is parameter 0, which the host nudges on every load: it is only
     // read inside process(), so that is silent. Units are part of the value text.
     addParam(logParam("stretch", "Stretch", 25, 2000, 200, "", 0));
@@ -111,6 +113,9 @@ class StretchSampler : public Plugin {
     addParam(choiceParam("mystore", "Action", {"LOAD", "-", "SAVE"}, 1));
     addParam(choiceParam("myname", "Name", {"AUTO", "Break", "Amen", "Think", "Kick", "Snare", "Hats", "Fill", "Vocal", "Ragga", "Bass", "Stab", "Pad",
                                             "FX", "Dark", "Weird", "Tune 1", "Tune 2", "Tune 3", "Tune 4"}, 0));
+    addParam(choiceParam("reclen", "Length", {"NOTE", "1 BAR", "2 BARS", "4 BARS", "8 BARS"}, 2));
+    addParam(choiceParam("record", "Record", {"-", "REC"}, 0));
+    addParam(choiceParam("then", "Then", {"STAY", "LOAD IT"}, 0));
     lfo_.id = 1u; lfo2_.id = 2u;
     if (numParams() != kNumParams) mpc::log("StretchSampler: parameter count mismatch");
     browser_.begin();
@@ -165,8 +170,10 @@ class StretchSampler : public Plugin {
       }
       while (ev < ctx.numMidiEvents && ctx.midi[ev].sampleOffset <= i) midi(ctx.midi[ev++]);
       float l = 0, r = 0;
+      bool any = false;
       for (Voice &v : v_) {
         if (!v.on) continue;
+        any = true;
         double pct = v.fitBeats > 0
             ? std::min(2000.0, std::max(25.0, v.fitBeats * 60.0 / bpm_ * kRate / (double)v.window * 100.0)) : knobStretch_;
         if (swayStretch_ != 1.0) pct = clamp(pct * swayStretch_, 25.0, 2000.0);
@@ -186,6 +193,7 @@ class StretchSampler : public Plugin {
       vol_ += volStep;
       ctx.outputs[0][i] = limit(l * vol_);
       ctx.outputs[1][i] = limit(r * vol_);
+      rec_.write(ctx.outputs[0][i], ctx.outputs[1][i], any);
     }
     vol_ = volTo;
   }
@@ -223,6 +231,15 @@ class StretchSampler : public Plugin {
         const int s = say_;
         if (s && s >> 4 == n && getInt(kMyStore) == n) { out = (s & 15) == 1 ? (n == 0 ? "LOADED" : "SAVED") : ((s & 15) == 2 ? "EMPTY" : "FAILED"); return true; }
         return false;
+      }
+      case kRecord: {
+        const int s = recSay_;
+        if (s == 1) out = "ARMED";
+        else if (s == 2) { std::snprintf(b, sizeof(b), "%d s", (int)rec_.seconds()); out = b; }
+        else if (s == 3) out = "FAILED";
+        else if (s > 3) { std::snprintf(b, sizeof(b), "R%02d OK", s - 3); out = b; }
+        else return false;
+        return true;
       }
       case kPlace: out = browser_.placeText(); return true;
       case kFolder: out = browser_.folderText(); return true;
@@ -300,6 +317,35 @@ class StretchSampler : public Plugin {
     }
   }
 
+  // ---- resampling: on the browser's thread ----
+  void record() {
+    using R = resample::Recorder;
+    const int zone = getInt(kRecord), fired = recButton_.poll(zone, getNormalised(kRecord), 0);
+    const bool moved = zone != recZone_;
+    recZone_ = zone;
+    if (moved) { if (zone == 0) rec_.stop(); recSay(0); }
+    if (fired == 1) {
+      static const int bars[] = {0, 1, 2, 4, 8};
+      if (rec_.arm(bars[getInt(kRecLength)])) recSay(1);
+    }
+    const int st = rec_.state();
+    if (st == R::kRolling) { recSay(2); const int s = (int)rec_.seconds(); if (s != recSecond_) { recSecond_ = s; browser_.redraw(); } }
+    if (st != R::kDone) return;
+    const std::string folder = browser_.newFolder();
+    const int n = browser_.nextNumber(folder);
+    std::string name, as;  // the sample's name without its numbers, which would read as a tempo
+    for (char c : browser_.sampleName()) if (!(c >= '0' && c <= '9') && !(c == ' ' && (name.empty() || name.back() == ' '))) name += c;
+    name = name.substr(0, 20);
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    char num[16];
+    std::snprintf(num, sizeof(num), "R%02d", n);
+    as = folder + "/" + num + (name.empty() ? "" : " " + name) + (rec_.bars() ? " " + std::to_string((int)std::lround(rec_.bpm())) : "") + ".wav";
+    const bool ok = rec_.save(as);
+    recSay(ok ? 3 + n : 3);
+    if (ok && getInt(kThen) == 1) browser_.open(as);
+  }
+  void recSay(int what) { if (recSay_.exchange(what) != what) browser_.redraw(); }
+
   // ---- the user's presets: on the browser's thread ----
   static bool inPreset(int i) { return (i < kPlace || i > kSample) && i < kMySlot; }
   void myPresets() {
@@ -308,7 +354,7 @@ class StretchSampler : public Plugin {
       namesIn_ = 130;
       for (int i = 0; i < presets::kSlots; ++i) { presets::File f; const bool ok = presets::read(presets::path(dir, i), f); nameSlot(i, ok ? f.name : ""); }
     }
-    if (loaded_.exchange(false)) { button_.forget(); say_ = 0; }
+    if (loaded_.exchange(false)) { button_.forget(); recButton_.forget(); say_ = 0; }
     const int slot = getInt(kMySlot) - 1, zone = getInt(kMyStore);
     if (slot != slotSeen_) { slotSeen_ = slot; tell(0); }
     if (say_ && zone != say_ >> 4) tell(0);
@@ -351,6 +397,7 @@ class StretchSampler : public Plugin {
   void noteOn(int key, int vel) {
     browse::Loaded *smp = browser_.sample();
     if (!smp) return;
+    rec_.note(bpm_);
     const auto total = (long long)(smp->data.size() / 2);
     long long a = (long long)(get(kStart) * 0.01 * (double)total), b = (long long)(get(kEnd) * 0.01 * (double)total);
     if (b < a) std::swap(a, b);
@@ -427,7 +474,10 @@ class StretchSampler : public Plugin {
   bool filter_ = false, wasSong_ = false;
   int kind_ = kLP24, since_ = kEvery, beats_ = -1;
   float cut_ = 14.1f, cutTo_ = 14.1f, reso_ = 0.f, lfoCut_ = 0.f, envCut_ = 0.f, envStep_ = 1.f;
-  presets::RestButton button_;
+  presets::RestButton button_, recButton_;
+  resample::Recorder rec_;
+  std::atomic<int> recSay_{0};  // 1 armed, 2 rolling, 3 failed, 3 + n saved as number n
+  int recZone_ = 0, recSecond_ = -1;
   int slotSeen_ = -1, namesIn_ = 0;
   std::atomic<int> say_{0};  // 1 done, 2 empty, 3 failed; and the choice it is about << 4
   std::atomic<bool> loaded_{false};

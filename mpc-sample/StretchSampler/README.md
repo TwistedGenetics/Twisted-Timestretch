@@ -22,6 +22,7 @@ Install steps: [INSTALL.txt](INSTALL.txt) (also in the zip). A test break is inc
 | 10 LFO 2 | Shape 2 | Rate 2 | Run 2 |
 | 11 LFO 2 AMT | Str Amt | Cyc Amt | Pit Amt |
 | 12 MY PRESETS | Slot 1-32 | Action: LOAD, -, SAVE | Name |
+| 13 RESAMPLE | Length: NOTE, 1, 2, 4, 8 BARS | Record: -, REC | Then: STAY, LOAD IT |
 
 - **Place** is a top-level folder on the card, CARD (loose WAVs at the top), or MY WAVS (the plugin's own `data/Samples`). **Folder** steps through every folder inside it that has WAVs; one with more than 32 is split into banks ("Kicks 1", "Kicks 2"). **Sample** loads as you stop turning.
 - A new WAV saved into the open folder appears within a few seconds, without a restart. It has to be a WAV file on the card: a resample that is only in an unsaved project isn't one yet.
@@ -33,6 +34,7 @@ Install steps: [INSTALL.txt](INSTALL.txt) (also in the zip). A test break is inc
 - LFO 1 moves the filter: **LFO Amt** says how much. **LFO Amt** and **Env Amt** close the filter from wherever Cutoff is, so they are heard even with it wide open. With LP, Cutoff up, Reso 0 and both at 0 %, the filter is skipped.
 - LFO **Run**: SYNC follows the song in beats, TRIG restarts with each note, ONE SHOT plays once per note; SYNC TRG and SYNC ONE are the same in beats. Rate reads in beats or Hz to match.
 - **LFO 2 AMT** sends LFO 2 to Stretch (up to 4x and a quarter), Cycle (up to 8x and an eighth) and Pitch (an octave). It moves them around where their knobs are; minus turns it upside down. A moving Stretch changes how long the sample lasts, so with Fit on it won't land exactly on the bar.
+- **RESAMPLE** records what this plugin plays. Turn Record to REC and leave it until it says ARMED; recording starts with your next note and runs for Length (NOTE: until the sound has died away, 40 s at most). It then says R01 OK. Turn back to "-" to stop early and keep what there is, and before the next one. The WAV goes in a RESAMPLES folder at the top of the card, with the tempo in its name; pick it there with Place, here or in Choppage Mini. LOAD IT puts it straight into this plugin, with your settings still on it.
 - **MY PRESETS** keeps every setting and where the sample is, in 32 slots in the plugin's `data` folder. Pick a Slot, turn Action to LOAD or SAVE and leave it there for a moment until it says LOADED or SAVED; go back to "-" before the next one. Name AUTO uses the sample's name. If the sample has gone, Sample says MISSING and everything else still loads. Keep `data` when you update.
 - A project remembers where its sample is on the card, so adding files doesn't change old projects. Don't move or rename a WAV that a project uses.
 
@@ -51,6 +53,7 @@ Save your project first. Use a new track, not one saved with v0.4.0 or v0.5.0.
 - [ ] **Same as v0.3.0**: the same sound, and Stretch and Cycle do as much as before.
 - [ ] **No clicks**: LFO Amt up with SINE, then SQUARE, then Run TRIG with quick repeated notes.
 - [ ] **LFO 2 AMT**: Str Amt up, the stretch speeds up and drags. Cyc Amt up, the metallic ring sweeps.
+- [ ] **RESAMPLE**: 2 BARS, REC, play. It says OK, and the WAV is in RESAMPLES and sounds the same.
 - [ ] **FILTER**: Cutoff down darkens it. **LFO 1 AMT**: LFO Amt up, the filter moves with the beat; Env Amt up, each hit starts bright and closes.
 
 - [ ] **Loads** in SXL's instrument selector; the test break plays.

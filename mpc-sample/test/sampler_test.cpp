@@ -341,6 +341,29 @@ int main(int argc, char **argv) {
     printf("   saved, restarted, missing sample, damaged file, by hand: done\n");
   }
 
+  // 9) Resampling.
+  if (!card.empty()) {
+    auto txt = [](Synth &s, const char *n) { return s.text(s.par(n)); };
+    const std::string dir = card + "/RESAMPLES";
+    auto wav = [&](const char *n) { std::vector<int16_t> d; if (FILE *f = fopen((dir + "/" + n).c_str(), "rb")) { char h[44]; if (fread(h, 1, 44, f) == 44) { int16_t b[2]; while (fread(b, 4, 1, f) == 1) { d.push_back(b[0]); d.push_back(b[1]); } } fclose(f); } return d; };
+    auto match = [](const Buf &o, const std::vector<int16_t> &w) { double d = 0; for (size_t i = 0; i + 200 < w.size(); ++i) d = std::max(d, (double)fabsf(o[i] - w[i] / 32767.f)); return d; };
+    auto arm = [&](Synth &s, const char *len) { s.pick("Length", len); s.set("Record", 1); s.settle(60); CHECK(txt(s, "Record") == "REC", "armed at a touch"); s.settle(900); CHECK(txt(s, "Record") == "ARMED", "arm: %s", txt(s, "Record").c_str()); };
+    g_time.tempo = 174; const size_t bar = (size_t)lrint(240. / 174 * SR);
+    { Synth s; stretch(s, 200); arm(s, "1 BAR"); const Buf pre = s.run(.3); CHECK(peak(pre) == 0.f, "quiet"); const Buf o = s.run(3, {{0, 0x90, 60, 127}, {.5, 0x90, 60, 90}}); s.settle(300);
+      CHECK(txt(s, "Record") == "R01 OK", "done: %s", txt(s, "Record").c_str()); const auto w = wav("R01 Test Break 174.wav"); CHECK(w.size() == bar * 2, "1 BAR is %zu frames, not %zu", w.size() / 2, bar); CHECK(match(o, w) < 1e-4, "the WAV differs by %g", match(o, w)); CHECK(w.size() > 2 && abs(w.back()) < 40, "ends at %d", w.back());
+      CHECK(txt(s, "Sample") == "Test B..174" || txt(s, "Place") == "MY WAVS", "STAY"); s.settle(3600); CHECK(s.find("Place", "RESAMPLES"), "RESAMPLES in Place"); CHECK(s.find("Sample", "R01 Tes..74"), "listed as %s", txt(s, "Sample").c_str());
+      s.set("Record", 0); s.settle(60); CHECK(txt(s, "Record") == "-", "back: %s", txt(s, "Record").c_str());
+      // a note to its end, then straight in
+      s.set("Then", 1); stretch(s, 100); s.set("End", .1f); arm(s, "NOTE"); const Buf q = s.run(4, {{0, 0x90, 60, 127}}); s.settle(900); CHECK(txt(s, "Record") == "R02 OK", "note: %s", txt(s, "Record").c_str());
+      const auto v = wav("R02 R Test Break.wav"); double end = 0; for (size_t i = 0; i < q.size(); ++i) if (q[i] != 0) end = i / 2; CHECK(v.size() > 4000 && fabs(v.size() / 2. - end) < 3000 && match(q, v) < 1e-4, "NOTE: %zu frames, the sound has %.0f", v.size() / 2, end); CHECK(txt(s, "Sample").substr(0, 3) == "R02", "LOAD IT: %s", txt(s, "Sample").c_str()); CHECK(peak(s.run(.3, {{0, 0x90, 60, 127}})) > .02f, "it plays"); }
+    { Synth s; arm(s, "8 BARS"); s.set("Record", 0); s.settle(60); s.run(.2, {{0, 0x90, 60, 127}}); s.settle(100); CHECK(txt(s, "Record") == "-", "disarmed: %s", txt(s, "Record").c_str());
+      arm(s, "8 BARS"); s.run(1.5, {{0, 0x90, 60, 127}}); s.settle(40); CHECK(txt(s, "Record") == "1 s", "counting: %s", txt(s, "Record").c_str()); s.set("Record", 0); s.settle(300); CHECK(txt(s, "Record") == "R03 OK", "stopped early: %s", txt(s, "Record").c_str()); const auto w = wav("R03 Test Break 174.wav"); CHECK(w.size() / 2 > 1.5 * SR && w.size() / 2 < 2.5 * SR, "%zu frames", w.size() / 2);
+      s.pick("Length", "2 BARS"); arm(s, "2 BARS"); s.run(.3, {{0, 0x90, 60, 127}}); }  // closed while recording
+    { Synth a; a.set("Record", 1); a.run(.02); void *c = nullptr; const VstIntPtr n = a.e->dispatcher(a.e, effGetChunk, 0, 0, &c, 0); const std::vector<char> pj((char *)c, (char *)c + n); Synth s; s.e->dispatcher(s.e, effSetChunk, 0, n, (void *)pj.data(), 0); s.settle(1500); CHECK(txt(s, "Record") == "REC", "a project armed by itself: %s", txt(s, "Record").c_str()); }
+    { Synth s; arm(s, "1 BAR"); CHECK(system(("rm -rf '" + dir + "'; touch '" + dir + "'").c_str()) == 0, "rm"); s.run(2, {{0, 0x90, 60, 127}}); s.settle(300); CHECK(txt(s, "Record") == "FAILED", "nowhere to save: %s", txt(s, "Record").c_str()); remove(dir.c_str()); }
+    printf("9) Resampling: same as heard, exact bars, note, early stop, load it: done\n");
+  }
+
   // 6) Text, stereo, CPU.
   { Synth s; for (int p = 0; p < s.e->numParams; ++p) { CHECK(s.name(p).size() <= 9, "name"); for (int i = 0; i <= 200; ++i) { s.e->setParameter(s.e, p, i / 200.f); if (p >= 3 && p <= 5) { if (i % 10) continue; s.settle(40); } const std::string t = s.text(p); CHECK(!t.empty() && t.size() <= (p >= 3 && p <= 5 ? 11u : p == s.par("Slot") ? 14u : 8u), "%s: %s", s.name(p).c_str(), t.c_str()); } } }
   { Synth s; s.pick("Voices", "POLY"); norm(s, "Key Track", 1); stretch(s, 800); s.set("LFO Amt", .9f); s.set("Str Amt", .7f); s.set("Cyc Amt", .7f); s.set("Pit Amt", .7f); s.run(.02);
