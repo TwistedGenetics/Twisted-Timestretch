@@ -1,0 +1,14 @@
+{
+  "name": "Stretch Sampler",
+  "manufacturer": "Twisted Genetics",
+  "version": "0.9.0",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "TGss",
+  "category": "Synth",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "file32": "VST/stretch-sampler-arm32.so",
+  "file64": "VST/stretch-sampler-arm64.so",
+  "description": "90s sampler timestretch as an instrument: plays your WAVs with Choppage's Akai grains."
+}

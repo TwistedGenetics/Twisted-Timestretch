@@ -1,0 +1,87 @@
+name: Build Stretch Sampler for MPC Sample
+
+# Builds the synth with Akai's SDK, tests it and packages it for MPC SXL. When
+# the version in mpc-sample/StretchSampler/plugin.json has no Release yet, publishes a
+# pre-release tagged sampler-v<version> (never "latest": that stays the Mac one).
+on:
+  push:
+    branches: [main, mpc-sample]
+    paths: ['mpc-sample/**', 'Source/Engine/**', '.github/workflows/mpc-sampler.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SDK_COMMIT: 0e1866d2bb7d7527b4a1bde532aa754516bd0544  # release 1.2
+  NAME: StretchSampler
+  TITLE: Stretch Sampler
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm  # 64-bit ARM like the MPC Sample: tests run the shipped file
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: inmusic-software/mpc-plugin-builder-sdk
+          ref: ${{ env.SDK_COMMIT }}
+          path: .deps/mpc-sdk
+      - uses: actions/checkout@v4  # the sound to match: tests compare with Choppage's own code
+        with:
+          repository: TwistedGenetics/Choppage
+          ref: 16ec3b0fbc9223e2972f2319c25228cfef25dc46
+          path: .deps/choppage
+
+      - name: Build and validate (Akai's SDK)
+        run: |
+          set -o pipefail
+          python3 .deps/mpc-sdk/tools/build.py "mpc-sample/$NAME" 2>&1 | tee build.log
+          grep -q '^0 errors, 0 warnings' build.log
+
+      - name: Package for MPC SXL
+        id: pkg
+        run: |
+          pip install --quiet --break-system-packages pillow
+          v=$(python3 -c "import json,os;print(json.load(open('mpc-sample/'+os.environ['NAME']+'/plugin.json'))['version'])")
+          zip="$PWD/Stretch-Sampler-MPC-Sample-v$v.zip"
+          python3 mpc-sample/tools/sxl_package.py "mpc-sample/$NAME" --sdk .deps/mpc-sdk -o "$zip"
+          unzip -l "$zip"
+          mkdir -p staged wavs && unzip -q "$zip" -d staged
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - name: Test the library in the package
+        run: |
+          so=$(sh mpc-sample/test/stage_sxl.sh "${{ steps.pkg.outputs.zip }}" stage)
+          for b in 32 128 512; do .deps/mpc-sdk/.sdk-tools/host_sim "$so" test --seconds 6 --block $b --playing; done
+          g++ -std=c++17 -O2 -I.deps/mpc-sdk/framework -I.deps/choppage/choppage-core/include mpc-sample/test/sampler_test.cpp -o sampler_test -ldl
+          ./sampler_test "$so" "mpc-sample/$NAME/card/data/Samples/Test Break 174.wav" wavs stage/card
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stretch-Sampler-MPC-Sample
+          path: |
+            *.zip
+            wavs/*.wav
+
+      - name: Publish test release (new versions only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: sampler-v${{ steps.pkg.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already released"; exit 0; fi
+          {
+            echo "**Test release for MPC SXL. Not yet confirmed on a real MPC Sample.** Save your project before trying it."
+            echo
+            echo "Download \`$(basename "${{ steps.pkg.outputs.zip }}")\`."
+            echo
+            echo '```'
+            sed -n '/^INSTALL/,$p' "mpc-sample/$NAME/INSTALL.txt"
+            echo '```'
+            sed -n '/^## Pages/,/^## Same sound/p' "mpc-sample/$NAME/README.md" | sed '$d'
+            echo
+            sed -n '/^## Test checklist/,/^## CPU/p' "mpc-sample/$NAME/README.md" | sed '$d'
+          } > notes.md
+          gh release create "$TAG" "${{ steps.pkg.outputs.zip }}" --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "$TITLE for MPC Sample v${{ steps.pkg.outputs.version }} (test)" --notes-file notes.md

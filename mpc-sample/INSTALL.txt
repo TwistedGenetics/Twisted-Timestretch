@@ -1,0 +1,39 @@
+TWISTED TIMESTRETCH for the Akai MPC Sample  (test release)
+Twisted Genetics
+
+You need: MPC Sample firmware 1.4.0 or later, a microSD card, a USB cable.
+
+INSTALL
+1. Put the microSD card in the MPC Sample and connect it to the computer by USB.
+2. On the MPC Sample open MIDI Config. In "Dev Enhancements (Beta)" turn on
+   Dev Enhancements (Beta), then Custom Plug-In Support. (Once only.)
+3. From the Project screen enter SD Card Access mode.
+   The card appears as a drive on the computer.
+4. At the top level of the card, make a folder named exactly:  VST2 Plugins
+5. Copy the whole folder  "Twisted Genetics - VST - Twisted Timestretch"  into it.
+   Don't rename it. It should end up as:
+       VST2 Plugins/Twisted Genetics - VST - Twisted Timestretch/plugin.json
+6. Eject the card on the computer FIRST, then leave SD Card Access mode.
+7. Twisted Timestretch is at the bottom of the FX Select list, as a Knob FX.
+
+UPDATE: same steps, replacing the old folder.
+REMOVE: delete the folder the same way.
+
+KNOBS
+  K1 Stretch     K2 Cycle (length)     K3 Mix
+  SHIFT:  K1 Pitch     K2 Capture (length)     K3 Freeze
+
+AKAIZE ONE HIT
+  Mix 100%, Capture HIT (the default). Hit the snare once: it is recorded and
+  the whole stretched snare plays. Capture PHRASE does the same for vocals.
+
+AKAIZE A WHOLE BREAK, STILL IN TIME
+  Capture IN TIME: the metallic sound without slowing down. Stretch sets how
+  strong it is.
+
+PRINTING IT TO A PAD
+  Use Resample, or Flatten with its Tail field turned up so the stretched end
+  is kept. With Freeze on, the stretch loops for as long as you record.
+
+Save your project before trying it: a plugin that crashes can take the MPC
+down with it.

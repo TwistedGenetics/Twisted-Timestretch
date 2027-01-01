@@ -8,9 +8,11 @@ TASK: Make an Akaizer-style live timestretch effect for my Akai MPC Sample as a 
 - Sound: the metallic, grainy 90s Akai cyclic stretch used on jungle vocals and breaks. Not a smooth modern stretch.
 - It's a live effect, so it can't see the whole sample. Capture incoming audio into a buffer and play it back stretched by repeating cycles. Confirm from the SDK docs whether a tail can carry on after the pad stops, and tell me plainly what isn't possible.
 - Suggested controls: K1 Stretch, K2 Cycle Length, K3 Mix. SHIFT: K1 Pitch, K2 Capture Length (tempo-synced if the SDK allows), K3 Freeze.
-- Reuse the repo's stretch code where it suits live audio. Check licences and don't copy code from the original Akaizer program.
+- UPDATE 2026-12-31 (Jamie): use the same stretch engine as the other apps, not a rewrite; the sound must not change. Later the same day: make it sound like Choppage and the Twisted Tracker, so it uses Choppage's live grains. (Replaces: reuse where it suits / don't copy the original.)
 - Check: buffer limits, no crashes at extreme settings, no unwanted clicks, safe output level, CPU use, and that Resample Pad can print the result.
 - Test in the SDK's host simulator and run its validator.
 - Build on GitHub-hosted runners. I don't install compilers on my MacBook.
 
-Show me a short plan and the final six controls first, and wait for my approval. Then build it and give me a test release with microSD install steps and a short test checklist. Don't claim it works on hardware until I've tested it.
+UPDATE 2026-12-31: plan and controls approved. Also wanted: an instrument version for SXL.
+
+Build it and give me a test release with microSD install steps and a short test checklist. Don't claim it works on hardware until I've tested it.
