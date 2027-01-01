@@ -302,8 +302,47 @@ int main(int argc, char **argv) {
       const float d = 20 * log10f(clickPeak(o, .3f, 3.9f) / std::max(.05f, peak(o)) + 1e-9f); printf("5c) %-24s %6.1f dB\n", x.n, d); CHECK(d < -60, "%s clicks (%.0f dB)", x.n, d); }
     remove(own.c_str()); }
 
+  if (!card.empty()) {
+    const std::string own = card + "/SXL/VST2 Plugins/Twisted Genetics - VST - Stretch Sampler/data";
+    // 8) Presets.
+    printf("8) Presets\n");
+    auto all = [](Synth &s) { std::vector<std::string> t; for (int i = 0; i < s.par("Slot"); ++i) t.push_back(s.name(i) + "=" + s.text(i)); return t; };
+    auto differ = [](const std::vector<std::string> &a, const std::vector<std::string> &b) { std::string d; for (size_t i = 0; i < a.size(); ++i) if (a[i] != b[i]) d += a[i] + " -> " + b[i] + "; "; return d; };
+    auto slot = [](Synth &s, int k) { s.e->setParameter(s.e, s.par("Slot"), (k - 1) / 31.f); s.settle(60); };
+    auto press = [](Synth &s, const char *t) { s.pick("Action", t); s.settle(900); const std::string said = s.text(s.par("Action")); s.set("Action", .5f); s.settle(60); return said; };
+    CHECK(system(("rm -f '" + own + "'/*.preset; cp '" + card + "/Loose.wav' '" + card + "/Samples/Drums/Snares/Gone Soon.wav'").c_str()) == 0, "rm");
+    std::vector<std::string> was; std::string text1;
+    { Synth s; s.find("Place", "Samples"); s.find("Folder", "Snares"); CHECK(s.find("Sample", "Gone Soon"), "no file");
+      stretch(s, 340); s.set("Cycle", .4f); s.set("Pitch", .3f); s.set("Start", .1f); s.set("End", .8f); s.pick("Play", "LOOP"); s.pick("Voices", "POLY"); s.pick("Filter", "BAND"); s.set("Cutoff", .6f); s.set("Decay", .3f); s.pick("Run", "SYNC TRG"); s.pick("Rate", "1/16"); s.pick("Shape 2", "S+H"); s.set("Cyc Amt", .8f); s.set("LFO Amt", .9f); s.settle();
+      was = all(s); slot(s, 3); CHECK(s.text(s.par("Slot")) == "3 Empty", "slot: %s", s.text(s.par("Slot")).c_str());
+      const std::string a = press(s, "SAVE"); text1 = s.text(s.par("Slot")); CHECK(a == "SAVED" && text1 == "3 Gone Soon", "%s, %s", a.c_str(), text1.c_str());
+      slot(s, 4); s.pick("Name", "Amen"); press(s, "SAVE"); CHECK(s.text(s.par("Slot")) == "4 Amen", "named: %s", s.text(s.par("Slot")).c_str());
+      // everything changed, then loaded; with the knob starting from the SAVE end, as after a save
+      s.find("Place", "MY WAVS"); stretch(s, 100); s.pick("Filter", "LP 24"); s.set("Cyc Amt", .5f); s.pick("Play", "GATE"); s.settle(); CHECK(!differ(was, all(s)).empty(), "nothing changed");
+      slot(s, 3); { const int p = s.par("Action"); const long before = [&] { FILE *f = popen(("stat -c %Y.%i '" + own + "/Preset 3.preset'").c_str(), "r"); char b[64] = {}; if (fgets(b, 64, f)) {} pclose(f); return (long)std::hash<std::string>()(b); }();
+        for (int i = 0; i <= 40; ++i) { s.e->setParameter(s.e, p, .98f - .98f * i / 40); s.settle(20); } s.settle(900);
+        const long after = [&] { FILE *f = popen(("stat -c %Y.%i '" + own + "/Preset 3.preset'").c_str(), "r"); char b[64] = {}; if (fgets(b, 64, f)) {} pclose(f); return (long)std::hash<std::string>()(b); }();
+        CHECK(before == after, "turning to LOAD saved over it"); CHECK(s.text(p) == "LOADED", "LOAD says %s", s.text(p).c_str()); }
+      CHECK(differ(was, all(s)).empty(), "loaded: %s", differ(was, all(s)).c_str()); CHECK(peak(s.run(.3, {{0, 0x90, 60, 127}})) > .02f, "loaded preset is silent");
+      s.set("Action", .5f); s.settle(60); slot(s, 9); CHECK(press(s, "LOAD") == "EMPTY" && differ(was, all(s)).empty(), "an empty slot"); }
+    { Synth s; CHECK([&] { slot(s, 3); return s.text(s.par("Slot")); }() == "3 Gone Soon", "after a restart"); press(s, "LOAD"); CHECK(differ(was, all(s)).empty(), "after a restart: %s", differ(was, all(s)).c_str());
+      // a project saved while the knob stands on SAVE doesn't press it when opened
+      s.find("Place", "MY WAVS"); s.pick("Action", "SAVE"); const std::vector<char> pj = save(s); s.set("Action", .5f); s.settle(60);
+      Synth q; q.e->dispatcher(q.e, effSetChunk, 0, (VstIntPtr)pj.size(), (void *)pj.data(), 0); q.settle(1500); CHECK(q.text(q.par("Action")) == "SAVE", "a project pressed SAVE by itself"); }
+    // the sample goes: the settings stay, and another sample can be picked
+    remove((card + "/Samples/Drums/Snares/Gone Soon.wav").c_str());
+    { Synth s; slot(s, 3); press(s, "LOAD"); std::vector<std::string> now = all(s); CHECK(s.text(s.par("Sample")) == "MISSING", "missing: %s", shown(s).c_str());
+      const std::string d = differ(was, now); CHECK(d.find("Sample=") == 0 && d.find("; ") == d.size() - 2, "with the sample missing: %s", d.c_str());
+      CHECK(s.find("Sample", "Snare A") && peak(s.run(.5, {{0, 0x90, 60, 127}})) > .02f, "another sample in its place");
+      now = all(s); const std::string d2 = differ(was, now); CHECK(d2.find("Sample=") == 0 && d2.find("; ") == d2.size() - 2, "after picking another: %s", d2.c_str());
+      // a damaged file is an empty slot
+      CHECK(system(("head -c 300 '" + own + "/Preset 4.preset' > '" + own + "/Preset 5.preset'; head -c 5000 /dev/urandom > '" + own + "/Preset 6.preset'").c_str()) == 0, "head"); s.set("Action", .5f); s.settle(60);
+      for (int k : {5, 6}) { slot(s, k); CHECK(press(s, "LOAD") == "EMPTY", "damaged file %d", k); } }
+    printf("   saved, restarted, missing sample, damaged file, by hand: done\n");
+  }
+
   // 6) Text, stereo, CPU.
-  { Synth s; for (int p = 0; p < s.e->numParams; ++p) { CHECK(s.name(p).size() <= 9, "name"); for (int i = 0; i <= 200; ++i) { s.e->setParameter(s.e, p, i / 200.f); if (p >= 3 && p <= 5) { if (i % 10) continue; s.settle(40); } const std::string t = s.text(p); CHECK(!t.empty() && t.size() <= (p >= 3 && p <= 5 ? 11u : 8u), "%s: %s", s.name(p).c_str(), t.c_str()); } } }
+  { Synth s; for (int p = 0; p < s.e->numParams; ++p) { CHECK(s.name(p).size() <= 9, "name"); for (int i = 0; i <= 200; ++i) { s.e->setParameter(s.e, p, i / 200.f); if (p >= 3 && p <= 5) { if (i % 10) continue; s.settle(40); } const std::string t = s.text(p); CHECK(!t.empty() && t.size() <= (p >= 3 && p <= 5 ? 11u : p == s.par("Slot") ? 14u : 8u), "%s: %s", s.name(p).c_str(), t.c_str()); } } }
   { Synth s; s.pick("Voices", "POLY"); norm(s, "Key Track", 1); stretch(s, 800); s.set("LFO Amt", .9f); s.set("Str Amt", .7f); s.set("Cyc Amt", .7f); s.set("Pit Amt", .7f); s.run(.02);
     const auto a = std::chrono::steady_clock::now(); s.run(5, {{0, 0x90, 48, 127}, {0, 0x90, 55, 127}, {0, 0x90, 63, 127}, {0, 0x90, 67, 127}});
     printf("6) CPU, 4 notes at different pitches: %.2f %% of real time on this machine\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count() / 5 * 100); }

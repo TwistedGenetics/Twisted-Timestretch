@@ -9,6 +9,7 @@
 
 #include "dsp/svf.h"
 #include "browser.h"
+#include "presets.h"
 #include "../../shared/sxl_mod.h"
 
 #include "../../../Source/Engine/StretchVoice.h"
@@ -32,6 +33,7 @@ enum Params {
   // v0.7.0
   kL2Shape, kL2Rate, kL2Run,    // LFO 2
   kL2Str, kL2Cyc, kL2Pit,       // LFO 2 AMT
+  kMySlot, kMyStore, kMyName,   // MY PRESETS (v0.8.0)
   kNumParams
 };
 enum { kOneShot, kGate, kLoop };
@@ -56,7 +58,7 @@ class StretchSampler : public Plugin {
     i.name = "Stretch Sampler";
     i.vendor = "Twisted Genetics";
     i.uniqueId = MPC_FOURCC('T', 'G', 's', 's');
-    i.version = 701;
+    i.version = 800;
     i.isInstrument = true;
     i.numInputs = 0;
     i.numOutputs = 2;
@@ -66,7 +68,8 @@ class StretchSampler : public Plugin {
   StretchSampler()
       : Plugin(makeInfo()),
         browser_([this](int k) { return getNormalised(kPlace + k); },
-                 [this](int k, float v) { setNormalised(kPlace + k, v); }, [this] { return getBool(kReverse); }) {
+                 [this](int k, float v) { setNormalised(kPlace + k, v); }, [this] { return getBool(kReverse); },
+                 [this] { myPresets(); }) {
     // Stretch is parameter 0, which the host nudges on every load: it is only
     // read inside process(), so that is silent. Units are part of the value text.
     addParam(logParam("stretch", "Stretch", 25, 2000, 200, "", 0));
@@ -104,6 +107,10 @@ class StretchSampler : public Plugin {
     addParam(floatParam("l2stretch", "Str Amt", -100, 100, 0, "", 0));
     addParam(floatParam("l2cycle", "Cyc Amt", -100, 100, 0, "", 0));
     addParam(floatParam("l2pitch", "Pit Amt", -100, 100, 0, "", 0));
+    addParam(intParam("myslot", "Slot", 1, presets::kSlots, 1));
+    addParam(choiceParam("mystore", "Action", {"LOAD", "-", "SAVE"}, 1));
+    addParam(choiceParam("myname", "Name", {"AUTO", "Break", "Amen", "Think", "Kick", "Snare", "Hats", "Fill", "Vocal", "Ragga", "Bass", "Stab", "Pad",
+                                            "FX", "Dark", "Weird", "Tune 1", "Tune 2", "Tune 3", "Tune 4"}, 0));
     lfo_.id = 1u; lfo2_.id = 2u;
     if (numParams() != kNumParams) mpc::log("StretchSampler: parameter count mismatch");
     browser_.begin();
@@ -125,7 +132,7 @@ class StretchSampler : public Plugin {
     const std::string p = browser_.saved();
     out.assign(p.begin(), p.end());
   }
-  void loadExtraState(const uint8_t *d, size_t n) override { browser_.restore(std::string((const char *)d, n)); }
+  void loadExtraState(const uint8_t *d, size_t n) override { loaded_ = true; browser_.restore(std::string((const char *)d, n)); }
 
   void process(ProcessContext &ctx) override {
     browser_.tick();
@@ -211,6 +218,12 @@ class StretchSampler : public Plugin {
         if (sxl::inBeats(getInt(index + 1))) { out = sxl::kDivs[sxl::divOf(v)].name; return true; }
         std::snprintf(b, sizeof(b), sxl::hzOf(v) < 1.f ? "%.2f Hz" : (sxl::hzOf(v) < 10.f ? "%.1f Hz" : "%.0f Hz"), (double)sxl::hzOf(v));
         break;
+      case kMySlot: out = slotText(clamp(n, 1, presets::kSlots) - 1); return true;
+      case kMyStore: {
+        const int s = say_;
+        if (s && s >> 4 == n && getInt(kMyStore) == n) { out = (s & 15) == 1 ? (n == 0 ? "LOADED" : "SAVED") : ((s & 15) == 2 ? "EMPTY" : "FAILED"); return true; }
+        return false;
+      }
       case kPlace: out = browser_.placeText(); return true;
       case kFolder: out = browser_.folderText(); return true;
       case kSample: out = browser_.sampleText(); return true;
@@ -285,6 +298,52 @@ class StretchSampler : public Plugin {
       const float y = kind_ == kLP12 ? lp : (kind_ == kBand ? bp * 1.4f : (kind_ == kHigh ? hp : v.f2[c].process(lp, mpc::dsp::SVF::Mode::Lowpass)));
       *x[c] += v.wet * (y - *x[c]);
     }
+  }
+
+  // ---- the user's presets: on the browser's thread ----
+  static bool inPreset(int i) { return (i < kPlace || i > kSample) && i < kMySlot; }
+  void myPresets() {
+    const std::string dir = browser_.dataFolder();
+    if (--namesIn_ < 0) {  // now and then: another Stretch Sampler may have saved one
+      namesIn_ = 130;
+      for (int i = 0; i < presets::kSlots; ++i) { presets::File f; const bool ok = presets::read(presets::path(dir, i), f); nameSlot(i, ok ? f.name : ""); }
+    }
+    if (loaded_.exchange(false)) { button_.forget(); say_ = 0; }
+    const int slot = getInt(kMySlot) - 1, zone = getInt(kMyStore);
+    if (slot != slotSeen_) { slotSeen_ = slot; tell(0); }
+    if (say_ && zone != say_ >> 4) tell(0);
+    const int what = button_.poll(zone, getNormalised(kMyStore), 1);
+    if (what < 0) return;
+    presets::File f;
+    if (what == 0) {
+      if (!presets::read(presets::path(dir, slot), f)) { tell(2 | zone << 4); return; }
+      for (int i = 0; i < numParams(); ++i) {
+        if (!inPreset(i)) continue;
+        float v = param(i).def;
+        for (const auto &x : f.values) if (x.first == param(i).id) v = x.second;
+        set(i, v);
+      }
+      if (!f.sample.empty()) browser_.restore(f.sample);  // MISSING if it has gone; the settings stay
+      tell(1 | zone << 4);
+    } else {
+      const int n = getInt(kMyName);
+      f.name = n ? param(kMyName).choices[(size_t)n] : browse::shortName(browser_.sampleName(), 11);
+      if (f.name.empty()) f.name = "Mine";
+      f.sample = browser_.saved();
+      for (int i = 0; i < numParams(); ++i) if (inPreset(i)) f.values.push_back({param(i).id, get(i)});
+      const bool ok = presets::write(presets::path(dir, slot), f);
+      if (ok) nameSlot(slot, f.name);
+      tell((ok ? 1 : 3) | zone << 4);
+    }
+  }
+  void tell(int what) { if (say_.exchange(what) != what) browser_.redraw(); }
+  void nameSlot(int i, const std::string &n) {
+    std::lock_guard<std::mutex> g(names_);
+    if (name_[(size_t)i] != n) { name_[(size_t)i] = n; browser_.redraw(); }
+  }
+  std::string slotText(int i) {
+    std::lock_guard<std::mutex> g(names_);
+    return std::to_string(i + 1) + " " + (name_[(size_t)i].empty() ? "Empty" : name_[(size_t)i]);
   }
 
   float volume() const { const float x = get(kVolume) * 0.01f; return x * x * 1.6f; }
@@ -368,6 +427,12 @@ class StretchSampler : public Plugin {
   bool filter_ = false, wasSong_ = false;
   int kind_ = kLP24, since_ = kEvery, beats_ = -1;
   float cut_ = 14.1f, cutTo_ = 14.1f, reso_ = 0.f, lfoCut_ = 0.f, envCut_ = 0.f, envStep_ = 1.f;
+  presets::RestButton button_;
+  int slotSeen_ = -1, namesIn_ = 0;
+  std::atomic<int> say_{0};  // 1 done, 2 empty, 3 failed; and the choice it is about << 4
+  std::atomic<bool> loaded_{false};
+  std::mutex names_;
+  std::array<std::string, presets::kSlots> name_;
   browse::Browser browser_;  // last: its thread stops before anything it uses goes
 };
 
